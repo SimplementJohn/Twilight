@@ -1,0 +1,17 @@
+# Local Claude context
+CLAUDE.md
+.claude/
+
+# Builds / packages
+*.zip
+*.xpi
+*.crx
+web-ext-artifacts/
+node_modules/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

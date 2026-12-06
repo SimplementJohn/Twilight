@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Twilight</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M20.5 14.6A8.5 8.5 0 0 1 9.4 3.5a8.5 8.5 0 1 0 11.1 11.1Z" fill="currentColor"/>
+      </svg>
+      <span>Twilight</span>
+    </div>
+    <label class="switch" title="Activer / désactiver partout">
+      <input type="checkbox" id="global">
+      <span class="slider"></span>
+    </label>
+  </header>
+
+  <main id="main">
+    <section class="card" id="site-card">
+      <div class="row">
+        <div class="site">
+          <span class="label">Site actuel</span>
+          <span class="host" id="host">—</span>
+          <span class="note" id="note"></span>
+        </div>
+        <label class="switch" title="Actif sur ce site">
+          <input type="checkbox" id="site">
+          <span class="slider"></span>
+        </label>
+      </div>
+    </section>
+
+    <section class="card" id="perm-card" hidden>
+      <p class="note">Twilight a besoin de l'accès aux sites pour fonctionner.</p>
+      <button id="grant" class="btn">Autoriser l'accès aux sites</button>
+    </section>
+
+    <section class="card">
+      <span class="label">Sites désactivés</span>
+      <ul id="list" class="list"></ul>
+      <p id="empty" class="empty">Aucun site exclu.</p>
+    </section>
+  </main>
+
+  <footer class="footer"><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> bascule le site courant</footer>
+
+  <script src="../shared/settings.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
