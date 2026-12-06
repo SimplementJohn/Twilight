@@ -147,6 +147,44 @@
         img.hidden = true;
         globe.removeAttribute("hidden");
       };
+      siteGlow(url);
+    }
+  }
+
+  /**
+   * Soft glow behind the site row in the favicon's main color (like the accent glow of the
+   * theme card). The icon is fetched (host permission: no canvas tainting) and averaged over
+   * its saturated pixels; grey / white / black icons give no glow.
+   */
+  async function siteGlow(url) {
+    try {
+      const blob = await (await fetch(url)).blob();
+      const bmp = await createImageBitmap(blob, { resizeWidth: 24, resizeHeight: 24, resizeQuality: "medium" });
+      const canvas = new OffscreenCanvas(24, 24);
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(bmp, 0, 0, 24, 24);
+      const px = ctx.getImageData(0, 0, 24, 24).data;
+      let r = 0, g = 0, b = 0, w = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        const a = px[i + 3] / 255;
+        if (a < 0.5) continue;
+        const R = px[i], G = px[i + 1], B = px[i + 2];
+        const max = Math.max(R, G, B), min = Math.min(R, G, B);
+        const sat = max ? (max - min) / max : 0;
+        if (sat < 0.25 || max < 50) continue; // greys, white, black
+        const weight = sat * sat * a;
+        r += R * weight;
+        g += G * weight;
+        b += B * weight;
+        w += weight;
+      }
+      if (w < 2) return; // not enough color: keep the neutral row
+      const c = [r / w, g / w, b / w].map(Math.round).join(", ");
+      const row = $("site-row");
+      row.style.setProperty("--site-rgb", c);
+      row.classList.add("glow");
+    } catch (e) {
+      /* no icon or unreadable: no glow */
     }
   }
 

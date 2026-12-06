@@ -185,6 +185,20 @@ body:not(.dark-on) .dark-body { opacity: .38; pointer-events: none; }
   border-radius: 12px;
 }
 .site-row.unsupported { opacity: .7; }
+.site-row { position: relative; overflow: hidden; transition: border-color .4s; }
+.site-row > * { position: relative; }
+.site-row::before {
+  content: "";
+  position: absolute;
+  inset: -60% 45% -60% -30%;
+  background: radial-gradient(closest-side, rgba(var(--site-rgb, 217, 119, 87), .2), transparent);
+  opacity: 0;
+  transition: opacity .6s;
+  pointer-events: none;
+}
+.site-row.glow::before { opacity: 1; }
+.site-row.glow { border-color: color-mix(in srgb, rgb(var(--site-rgb)) 18%, var(--border)); }
+body:not(.dark-on) .site-row.glow::before { opacity: .5; }
 .favicon {
   width: 28px;
   height: 28px;
