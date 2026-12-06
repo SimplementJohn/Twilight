@@ -7,7 +7,7 @@
   window.__twilightPicker = true;
 
   const Z = 2147483647;
-  const LOUPE = 168; // css px, keep in sync with .loupe size in the CSS below
+  const LOUPE = 240; // css px, keep in sync with .loupe size in the CSS below
   const HISTORY_MAX = 16;
 
   let session = null;
@@ -184,7 +184,7 @@
         .hex{font-weight:700}
         .sep{width:1px;height:16px;background:#303030}
         .m{color:#7D7D7D}
-        .loupe{position:fixed;width:168px;height:168px;border-radius:50%;overflow:hidden;
+        .loupe{position:fixed;width:240px;height:240px;border-radius:50%;overflow:hidden;
                border:2px solid #303030;box-shadow:0 0 0 1px rgba(0,0,0,.6),0 10px 30px rgba(0,0,0,.55);
                pointer-events:none;background:#191919;transform:translate(-50%,-50%)}
         .loupe canvas{width:100%;height:100%;display:block}
@@ -219,7 +219,7 @@
     lc.width = lc.height = Math.round(LOUPE * dpr);
     const lctx = lc.getContext("2d");
 
-    const state = { x: innerWidth / 2, y: innerHeight / 2, cells: 15, sample: 1, over: false };
+    const state = { x: innerWidth / 2, y: innerHeight / 2, cells: 9, sample: 1, over: false };
 
     // Freeze scrolling: samples come from the capture, the page must stay where it was captured.
     // (overflow:hidden would drop the scrollbar and shift the layout, so pin the position instead.)
@@ -314,7 +314,7 @@
     const onWheel = (e) => {
       e.preventDefault();
       if (state.over) return;
-      state.cells = Math.min(41, Math.max(7, state.cells + (e.deltaY > 0 ? 2 : -2)));
+      state.cells = Math.min(41, Math.max(5, state.cells + (e.deltaY > 0 ? 2 : -2)));
       request();
     };
     const onKey = (e) => {

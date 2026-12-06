@@ -128,7 +128,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
  * ==================================================================== */
 
 const PICKER_SCRIPT = "src/picker/picker.js";
-const SCREEN_PAGE = "src/screen/screen.html";
 
 async function getActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -139,15 +138,18 @@ async function injectPicker(tabId) {
   await chrome.scripting.executeScript({ target: { tabId }, files: [PICKER_SCRIPT] });
 }
 
-/** Small extension window running the system eyedropper (works over any page, any app). */
-async function openScreenWindow() {
-  await chrome.windows.create({
-    url: chrome.runtime.getURL(SCREEN_PAGE),
-    type: "popup",
-    width: 340,
-    height: 320,
-    focused: true,
-  });
+/** Picker cannot run on this tab (browser internal page, store): flash a "!" badge, no window. */
+async function signalUnsupported(tab) {
+  if (!tab || tab.id === undefined) return;
+  try {
+    await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: "#D97757" });
+    await chrome.action.setBadgeText({ tabId: tab.id, text: "!" });
+    setTimeout(async () => {
+      try {
+        await updateBadge(await chrome.tabs.get(tab.id), await S.getSettings());
+      } catch (e) {}
+    }, 2000);
+  } catch (e) {}
 }
 
 async function startTabPicker(tab) {
@@ -160,7 +162,7 @@ async function startTabPicker(tab) {
     await chrome.tabs.sendMessage(tab.id, { type: "tp-start", mode: "tab", dataUrl });
   } catch (e) {
     // Browser internal page or store: scripts are not allowed there.
-    await openScreenWindow();
+    await signalUnsupported(tab);
   }
 }
 
@@ -170,7 +172,7 @@ async function startScreenPicker(tab) {
     await injectPicker(tab.id);
     await chrome.tabs.sendMessage(tab.id, { type: "tp-start", mode: "screen" });
   } catch (e) {
-    await openScreenWindow();
+    await signalUnsupported(tab);
   }
 }
 

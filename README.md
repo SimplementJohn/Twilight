@@ -48,11 +48,11 @@ Palette :
 ## 💧 Pipette
 
 - **Onglet** (`Alt+Shift+C`) : capture l'onglet, puis :
-  - **loupe zoomée** pixel par pixel qui suit la souris ;
+  - **grande loupe zoomée** (240 px) pixel par pixel qui suit la souris ;
   - **barre d'infos en temps réel** : mode d'échantillonnage (point, moyenne 3×3, 5×5), aperçu, `rgb(…)`, `#HEX`, position, balise HTML sous le curseur ;
   - clic ou `Entrée` : copie le hexa dans le presse-papier ;
   - flèches : ajustement au pixel (`Shift` = 10 px), molette : zoom, `Échap` : quitter.
-- **Écran entier** (`Alt+Shift+X`) : pipette système sur **tout le PC**, hors navigateur compris (API EyeDropper, Chrome et Edge). Un clic la lance. Sur les pages internes du navigateur, une petite fenêtre dédiée s'ouvre.
+- **Écran entier** (`Alt+Shift+X`) : pipette système sur **tout le PC**, hors navigateur compris (API EyeDropper, Chrome et Edge). Un clic la lance.
 - Historique des 16 dernières couleurs dans le popup, clic pour recopier.
 
 > Firefox ne supporte pas l'API EyeDropper : « Écran entier » y bascule sur la pipette onglet.
@@ -88,7 +88,6 @@ src/background.js       badge, raccourcis, proxy CSS, lancement des pipettes
 src/shared/             réglages, helpers presse-papier / historique
 src/dark/               moteur du thème sombre (color, rewriter, main)
 src/picker/picker.js    loupe + barre d'infos + pipette écran (injecté à la demande)
-src/screen/             fenêtre pipette écran (pages internes)
 src/popup/              menu
 scripts/render-icons.ps1  régénère les icônes
 ```
@@ -96,7 +95,7 @@ scripts/render-icons.ps1  régénère les icônes
 ## Limites connues
 
 - Shadow DOM des Web Components non recoloré.
-- Les pages internes (`chrome://`, store, `about:`) ne peuvent pas être modifiées par une extension.
+- Les pages internes (`chrome://`, store, `about:`) ne peuvent pas être modifiées par une extension : la pipette y affiche juste un badge `!` sur l'icône.
 - La pipette onglet travaille sur une capture : le défilement est bloqué pendant la sélection.
 - La pipette écran utilise la loupe native du navigateur, sans barre d'infos.
 

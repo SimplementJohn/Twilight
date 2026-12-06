@@ -1,4 +1,4 @@
-/* Twilight Picker — helpers shared by popup and screen window. */
+/* Twilight — color picker helpers for the popup (clipboard, history). */
 (function (g) {
   "use strict";
 
