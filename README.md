@@ -11,12 +11,12 @@
 
 ---
 
-Twilight réunit trois outils **indépendants** dans un seul popup :
+Twilight réunit trois outils **indépendants** dans un seul popup à onglets (Thème · Vidéos · Pipette), compact et sans défilement :
 
 | | Outil | Raccourci |
 |---|---|---|
 | 🌙 | **Thème sombre** : recolore les sites, désactivable par site | `Alt+Shift+D` |
-| 🎬 | **Vidéos** : détecte les vidéos de la page et les télécharge en MP4 | — |
+| 🎬 | **Vidéos** : détecte les vidéos de la page (YouTube compris) et les télécharge en MP4 | — |
 | 💧 | **Pipette écran** : n'importe quel pixel du PC, copie le hexa | `Alt+Shift+X` |
 
 Palette :
@@ -41,28 +41,45 @@ Palette :
 - Pas de flash blanc au chargement.
 
 **Dans le popup**
-- Interrupteur global.
+- Interrupteur global (l'icône de l'onglet passe de la lune au soleil).
 - Interrupteur « actif sur ce site » : exclut le domaine et ses sous-domaines.
 - Liste des sites exclus, ✕ pour réactiver.
 - Badge `OFF` sur l'icône quand le site courant est exclu.
 
 **Signaler un site mal rendu** : bouton « Signaler un problème sur ce site » dans le popup. Twilight enregistre
-dans `Téléchargements/Twilight-rapports/<site>_<date>/` une capture (`capture.jpg`) et un diagnostic (`rapport.md` :
-zones restées claires, texte peu lisible, icônes invisibles, feuilles CSS bloquées). Donne ce dossier à Claude :
-il corrige le moteur ou ajoute un correctif dans `src/dark/sites.js`.
+dans `Documents/Twilight/<site>_<date>/` (via le compagnon ; sinon `Téléchargements/Twilight-rapports/`) une capture
+(`capture.jpg`) et un diagnostic (`rapport.md` : zones restées claires, textes peu lisibles regroupés par couleurs,
+champs de formulaire, icônes invisibles, feuilles CSS bloquées, et la règle CSS du site à l'origine de chaque
+problème). Donne ce dossier à Claude : il corrige le moteur ou ajoute un correctif dans `src/dark/sites.js`.
 
 ## 🎬 Vidéos
 
 - **Détection automatique**, même sans lancer la lecture : balises `<video>`, métadonnées `og:video`, JSON-LD, liens vers des fichiers vidéo, et tout ce qui passe sur le réseau.
+- **Liste avec miniatures** (durée, qualité, taille, progression, annulation, « afficher le fichier »).
 - **Pastille** en bas à droite quand une vidéo est détectée (désactivable dans le popup) : liste, choix de la qualité, téléchargement avec progression.
 - **Cibler** : cliquez sur un lecteur de la page pour récupérer sa vidéo.
+- **Analyser la page** (popup) : passe la page à yt-dlp, utile pour les lecteurs non reconnus.
 - Formats :
   - fichiers directs MP4 / WebM / MOV ;
   - flux **HLS** (`.m3u8`) assemblés en **MP4** : segments MPEG-TS convertis (mux.js), fMP4, chiffrement **AES-128** standard. Quand le son est une piste séparée, il est enregistré à côté (`.m4a`).
-- **Non pris en charge** :
-  - **YouTube** : flux signés et fragmentés (vidéo et son séparés). Utilisez [yt-dlp](https://github.com/yt-dlp/yt-dlp).
-  - **Contenus protégés par DRM** (Netflix, Disney+…) : impossible et non contourné.
-  - **DASH** (`.mpd`).
+  - **YouTube, Vimeo, Dailymotion, X, TikTok, Instagram, Twitch, Reddit, Facebook, Bilibili…** via le **compagnon yt-dlp** (ci-dessous) : choix de la qualité, MP4 H.264 + AAC, enregistré dans Téléchargements.
+- **Non pris en charge** : contenus protégés par **DRM** (Netflix, Disney+…), impossible et non contourné.
+
+### Compagnon yt-dlp (YouTube et sites de streaming)
+
+Ces sites découpent et signent leurs flux : une extension seule ne peut pas les assembler. Twilight délègue à
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) via un petit programme local (native messaging), installé une fois.
+
+**En un clic** (Windows) : onglet Vidéos → **Installer le compagnon** → ouvrir `Twilight-compagnon.cmd`
+(choisir « Conserver » si le navigateur le signale). Il installe ce qui manque (Python, yt-dlp, ffmpeg, Deno via
+winget / pip), sans droits administrateur, et enregistre le compagnon pour Chrome, Edge, Brave et Firefox.
+
+Ou à la main : `pwsh companion/install.ps1`.
+
+Le popup (onglet Vidéos) indique l'état du compagnon et propose **Mettre à jour** yt-dlp (à faire si YouTube renvoie une erreur 403).
+Désinstallation : `pwsh companion/install.ps1 -Uninstall`.
+
+> L'ID de l'extension est fixé par la clé `key` du manifeste (`kldhlidooefjkamphngkbpdoblopobic`) : c'est lui que le compagnon autorise.
 
 ## 💧 Pipette écran
 
@@ -102,7 +119,8 @@ assets/logo.svg         logo maître
 src/background.js       badge, raccourcis, proxy CSS, rapports de sites
 src/shared/             réglages, presse-papier / historique
 src/dark/               thème sombre (color, rewriter, sites = correctifs par site, main)
-src/video/              vidéos : detect (page), bg (réseau + téléchargements), hls (assemblage MP4), offscreen
+src/video/              vidéos : detect (page), bg (réseau + téléchargements), hls (assemblage MP4), companion (yt-dlp), offscreen
+companion/              compagnon natif Python (yt-dlp) + install.ps1
 src/vendor/mux.min.js   mux.js 7.1.1 (Apache-2.0), conversion MPEG-TS → MP4
 src/popup/              menu
 scripts/render-icons.ps1  régénère les icônes

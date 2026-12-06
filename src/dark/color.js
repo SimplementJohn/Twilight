@@ -223,7 +223,8 @@
     const key = role + "|" + value;
     if (memo.has(key)) return memo.get(key);
     let result = null;
-    if (!UNSUPPORTED.test(value) && !isOurs(value)) {
+    // Pure: callers skip values they wrote themselves (rewriter keeps track per element).
+    if (!UNSUPPORTED.test(value)) {
       let changed = false;
       const out = value.replace(TOKEN, (t) => {
         if (/^[a-z]+$/i.test(t) && !NAMED[t.toLowerCase()]) return t;
@@ -240,11 +241,12 @@
   }
 
   /* Custom properties: guess the role from the name, else from the lightness. */
-  function varRole(name, c) {
+  function varRole(name, c, hint) {
     const n = name.toLowerCase();
     if (/border|divider|outline|stroke|separator|rule|line/.test(n)) return "border";
     if (/(^|[-_])(text|fg|foreground|font|ink|heading|title|link|icon|placeholder)/.test(n)) return "text";
     if (/(^|[-_])(bg|background|surface|canvas|backdrop|fill|card|panel|paper|layer|body|overlay|elevation)/.test(n)) return "bg";
+    if (hint) return hint; // how the page uses the variable (background, color…)
     return rgbToHsl(c).l > 0.5 ? "bg" : "text";
   }
 
@@ -252,25 +254,25 @@
   const HSL_TRIPLET = /^\s*(-?[\d.]+)(deg)?\s+([\d.]+)%\s+([\d.]+)%\s*$/;
 
   /** Map a custom property value (single color, "r g b" or "h s% l%" triplet). null when not a color. */
-  function mapVar(name, value) {
-    if (!value || isOurs(value)) return null;
+  function mapVar(name, value, hint) {
+    if (!value) return null;
     const v = value.trim();
     let m;
     if ((m = TRIPLET.exec(v))) {
       const c = { r: +m[1], g: +m[3], b: +m[4], a: 1 };
       if (c.r > 255 || c.g > 255 || c.b > 255) return null;
-      const o = mapColor(c, varRole(name, c));
+      const o = mapColor(c, varRole(name, c, hint));
       return mark([o.r, o.g, o.b].map(Math.round).join(m[2]));
     }
     if ((m = HSL_TRIPLET.exec(v))) {
       const c = hslToRgb(+m[1], +m[3] / 100, +m[4] / 100);
       c.a = 1;
-      const o = rgbToHsl(mapColor(c, varRole(name, c)));
+      const o = rgbToHsl(mapColor(c, varRole(name, c, hint)));
       return mark(`${Math.round(o.h)}${m[2] || ""} ${Math.round(o.s * 1000) / 10}% ${Math.round(o.l * 1000) / 10}%`);
     }
     const c = parseColor(v);
     if (!c) return null;
-    return format(mapColor(c, varRole(name, c)));
+    return format(mapColor(c, varRole(name, c, hint)));
   }
 
   function luminance(c) {

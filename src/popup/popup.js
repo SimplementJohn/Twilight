@@ -1,4 +1,4 @@
-/* Twilight — popup: dark theme section + color picker section. */
+/* Twilight — popup: three tabs (dark theme, videos, picker), fixed height, no scrolling. */
 (async function () {
   "use strict";
   const S = globalThis.TwilightSettings;
@@ -7,6 +7,9 @@
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const host = tab ? S.normalizeHost(tab.url || "") : null;
+
+  const parser = new DOMParser();
+  const svg = (str) => parser.parseFromString(str, "text/html").body.firstChild;
 
   const X_ICON =
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
@@ -20,6 +23,59 @@
     $("toast").classList.add("show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => $("toast").classList.remove("show"), 1600);
+  }
+
+  /* ---------- Tabs ---------- */
+
+  const TABS = ["dark", "videos", "picker"];
+  let current = null;
+  const tabHooks = {};
+
+  function showTab(name, remember = true) {
+    if (!TABS.includes(name) || name === current) return;
+    const from = TABS.indexOf(current);
+    const to = TABS.indexOf(name);
+    current = name;
+    document.querySelector(".tabs").style.setProperty("--tab", to);
+    for (const t of TABS) {
+      const on = t === name;
+      $(`tab-${t}`).classList.toggle("active", on);
+      $(`tab-${t}`).setAttribute("aria-selected", on);
+      $(`tab-${t}`).tabIndex = on ? 0 : -1;
+      const panel = $(`panel-${t}`);
+      // Slide in from the side of the previous tab.
+      panel.style.setProperty("--dir", TABS.indexOf(t) < (on ? from : to) ? -1 : 1);
+      panel.classList.toggle("active", on);
+    }
+    if (remember) chrome.storage.local.set({ popupTab: name });
+    if (tabHooks[name]) tabHooks[name]();
+  }
+
+  for (const t of TABS) $(`tab-${t}`).addEventListener("click", () => showTab(t));
+  document.querySelector(".tabs").addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const i = (TABS.indexOf(current) + (e.key === "ArrowRight" ? 1 : 2)) % 3;
+    showTab(TABS[i]);
+    $(`tab-${TABS[i]}`).focus();
+  });
+
+  // First tab right away: the rest of the setup awaits storage and the background.
+  {
+    const { popupTab = "dark" } = await chrome.storage.local.get("popupTab");
+    showTab(popupTab, false);
+  }
+
+  /* ---------- Folds: one open at a time keeps the panel within its height ---------- */
+
+  function setFold(id, open) {
+    const el = $(id);
+    el.classList.toggle("open", open);
+    el.querySelector(".fold-head").setAttribute("aria-expanded", open);
+  }
+  function toggleFold(id) {
+    const open = !$(id).classList.contains("open");
+    for (const f of ["excluded", "report"]) setFold(f, f === id && open);
+    return open;
   }
 
   /* ---------- Dark theme ---------- */
@@ -60,7 +116,7 @@
       const btn = document.createElement("button");
       btn.className = "remove";
       btn.title = `Réactiver sur ${entry}`;
-      btn.innerHTML = X_ICON;
+      btn.append(svg(X_ICON));
       btn.addEventListener("click", () => {
         li.classList.add("leaving");
         setTimeout(() => S.removeExcluded(entry), 200);
@@ -96,10 +152,7 @@
 
   $("global").addEventListener("change", (e) => S.setEnabled(e.target.checked));
   $("site").addEventListener("change", (e) => S.setSiteActive(host, e.target.checked));
-  $("excluded-toggle").addEventListener("click", () => {
-    const open = $("excluded").classList.toggle("open");
-    $("excluded-toggle").setAttribute("aria-expanded", open);
-  });
+  $("excluded-toggle").addEventListener("click", () => toggleFold("excluded"));
 
   // Firefox MV3: host permissions may need an explicit grant.
   const ALL = { origins: ["<all_urls>"] };
@@ -123,10 +176,9 @@
   }
 
   $("report-toggle").addEventListener("click", () => {
-    const open = $("report").classList.toggle("open");
-    if (open) setTimeout(() => $("r-note").focus(), 200);
+    if (toggleFold("report")) setTimeout(() => $("r-note").focus(), 200);
   });
-  $("r-folder").addEventListener("click", () => chrome.downloads.showDefaultFolder());
+  $("r-folder").addEventListener("click", () => chrome.runtime.sendMessage({ type: "twilight-open-reports" }).catch(() => chrome.downloads.showDefaultFolder()));
   if (!host) $("report").hidden = true;
 
   $("r-save").addEventListener("click", async () => {
@@ -142,12 +194,13 @@
     btn.disabled = false;
     if (!res) {
       // Unpacked extensions serve popup files fresh but keep the old background until reloaded.
-      $("r-status").textContent = "Le service de l'extension n'a pas répondu : rechargez Twilight (page Extensions, bouton ↻).";
+      $("r-status").textContent = "Pas de réponse : rechargez Twilight (Extensions, ↻).";
       return;
     }
     if (res.ok) {
       $("r-note").value = "";
-      $("r-status").textContent = `Enregistré dans Téléchargements/${res.folder}`;
+      $("r-status").textContent = `Enregistré : ${res.folder.replace(/\/[^/]+$/, "")}`;
+      $("r-status").title = res.path || res.folder;
       toast("Rapport enregistré");
       renderReportCount();
     } else {
@@ -159,74 +212,245 @@
 
   /* ---------- Videos ---------- */
 
-  const ICON_DL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>';
-  const ICON_OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+  const ICON = {
+    dl: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>',
+    ok: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+    stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>',
+    folder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>',
+    film: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9.5 4.5 2.5-4.5 2.5z"/></svg>',
+    wait: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></svg>',
+  };
   const fmtSize = (b) => (b > 1e9 ? (b / 1e9).toFixed(1) + " Go" : b > 1e6 ? Math.round(b / 1e6) + " Mo" : b ? Math.round(b / 1e3) + " ko" : "");
-  const fmtDur = (s) => (s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : "");
+  const fmtDur = (s) => {
+    if (!s) return "";
+    s = Math.round(s);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = String(s % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+  };
+  const fmtSpeed = (b) => (b ? fmtSize(b) + "/s" : "");
   const chosen = new Map(); // item id -> selected variant index
+  const seen = new Set(); // ids already rendered (only new rows animate)
+  let companion = null; // last ping result
+  let lastItems = [];
 
-  function renderVideos(items) {
-    const list = $("v-list");
-    list.textContent = "";
-    $("v-count").textContent = items.length;
-    $("v-empty").hidden = items.length > 0;
-    for (const it of items) {
-      const li = document.createElement("li");
-      li.className = "vitem" + (it.focus ? " focus" : "");
-      const meta = document.createElement("div");
-      meta.className = "vmeta";
-      const name = document.createElement("span");
-      name.className = "vname";
-      name.textContent = it.title || host || "Vidéo";
-      const sub = document.createElement("span");
-      sub.className = "vsub" + (it.status === "error" || it.drm ? " err" : "");
-      const tag = document.createElement("span");
-      tag.className = "tag";
-      tag.textContent = it.kind === "hls" ? "HLS" : (it.mime.split("/")[1] || "MP4").toUpperCase().replace("QUICKTIME", "MOV");
-      sub.append(tag);
-      const info = document.createElement("span");
-      if (it.drm) info.textContent = "Protégée (DRM)";
-      else if (it.status === "downloading") info.textContent = `Téléchargement… ${Math.round(it.progress * 100)} %`;
-      else if (it.status === "done") info.textContent = "Téléchargée";
-      else if (it.status === "error") info.textContent = it.error || "Erreur";
-      else info.textContent = [it.size && fmtSize(it.size), it.duration && fmtDur(it.duration)].filter(Boolean).join(" · ");
-      sub.append(info);
+  function kindTag(it) {
+    if (it.kind === "ytdlp") return (it.extractor || "yt-dlp").replace(/:.*/, "").slice(0, 12);
+    if (it.kind === "hls") return "HLS";
+    return ((it.mime || "").split("/")[1] || "MP4").toUpperCase().replace("QUICKTIME", "MOV").slice(0, 6);
+  }
 
-      if (it.kind === "hls" && it.variants && it.variants.length > 1 && it.status !== "downloading") {
+  function infoText(it) {
+    if (it.drm) return "Protégée (DRM)";
+    if (it.needsCompanion) return "Compagnon requis";
+    if (it.probing) return "Analyse…";
+    if (it.probeError && it.status !== "downloading") return it.probeError;
+    if (it.status === "downloading") {
+      const pct = `${Math.round((it.progress || 0) * 100)} %`;
+      return [pct, fmtSpeed(it.speed), it.eta ? `${fmtDur(it.eta)} restant` : ""].filter(Boolean).join(" · ");
+    }
+    if (it.status === "done") return it.file ? "Téléchargée · afficher" : "Téléchargée";
+    if (it.status === "error") return it.error || "Erreur";
+    // Duration and "live" are shown on the thumbnail.
+    return it.size ? fmtSize(it.size) : "";
+  }
+
+  function action(it) {
+    if (it.drm) return { icon: ICON.dl, disabled: true, title: "Protégée par DRM" };
+    if (it.needsCompanion) return { icon: ICON.dl, ghost: true, title: "Installer le compagnon", run: () => ($("companion-banner").hidden = false) };
+    if (it.status === "downloading") {
+      return it.kind === "ytdlp"
+        ? { icon: ICON.stop, ghost: true, title: "Annuler", run: () => send("tv-cancel", it) }
+        : { icon: ICON.wait, disabled: true, title: "Téléchargement…" };
+    }
+    if (it.status === "done" && it.file) return { icon: ICON.folder, ghost: true, title: "Afficher le fichier", run: () => send("tv-reveal", it) };
+    if (it.probing) return { icon: ICON.wait, disabled: true, title: "Analyse…" };
+    return {
+      icon: it.status === "done" ? ICON.ok : ICON.dl,
+      title: it.status === "done" ? "Télécharger à nouveau" : "Télécharger en MP4",
+      run: () => send("tv-download", it, { variant: chosen.get(it.id) || 0 }),
+    };
+  }
+
+  function send(type, it, extra) {
+    return chrome.runtime.sendMessage({ type, tabId: tab.id, id: it.id, ...extra }).catch(() => {});
+  }
+
+  function variantLabel(v) {
+    return v.height ? `${v.height}p` : v.bandwidth ? `${Math.round(v.bandwidth / 1000)} kb/s` : "Auto";
+  }
+
+  // Rows are kept by item id and patched in place: progress ticks must not reset an open
+  // quality <select> or replay the entry animation.
+  const rows = new Map(); // id -> { li, parts, sig }
+
+  function buildRow(it) {
+    const li = document.createElement("li");
+    li.className = "vitem new";
+    const th = document.createElement("span");
+    th.className = "vthumb";
+    th.append(svg(ICON.film));
+    const dur = document.createElement("span");
+    dur.className = "vdur";
+    th.append(dur);
+    const meta = document.createElement("div");
+    meta.className = "vmeta";
+    const name = document.createElement("span");
+    name.className = "vname";
+    const sub = document.createElement("span");
+    sub.className = "vsub";
+    const tag = document.createElement("span");
+    tag.className = "tag";
+    const info = document.createElement("span");
+    info.className = "info";
+    const selBox = document.createElement("span");
+    selBox.className = "vsel";
+    sub.append(tag, selBox, info);
+    meta.append(name, sub);
+    const btn = document.createElement("button");
+    btn.className = "vdl";
+    btn.addEventListener("click", () => {
+      const a = btn._action;
+      if (a && a.run) a.run();
+    });
+    const bar = document.createElement("div");
+    bar.className = "vbar";
+    li.append(th, meta, btn, bar);
+    return { li, parts: { th, dur, name, sub, tag, info, selBox, btn, bar }, thumb: null, variants: "" };
+  }
+
+  function updateRow(row, it) {
+    const p = row.parts;
+    row.li.classList.toggle("focus", !!it.focus);
+    const thumb = it.thumb && /^https:/.test(it.thumb) ? it.thumb : "";
+    if (thumb !== row.thumb) {
+      row.thumb = thumb;
+      p.th.style.backgroundImage = thumb ? `url("${thumb.replace(/["\\\n]/g, "")}")` : "";
+      p.th.classList.toggle("has-img", !!thumb);
+    }
+    p.dur.textContent = it.live ? "DIRECT" : fmtDur(it.duration);
+    p.dur.hidden = !it.live && !it.duration;
+    const title = it.title || host || "Vidéo";
+    if (p.name.textContent !== title) {
+      p.name.textContent = title;
+      p.name.title = title;
+    }
+    p.sub.classList.toggle("err", it.status === "error" || !!it.drm || !!it.probeError);
+    p.tag.textContent = kindTag(it);
+    const text = infoText(it);
+    if (p.info.textContent !== text) {
+      p.info.textContent = text;
+      p.info.title = text;
+    }
+
+    // Quality select: rebuilt only when the variant list changes.
+    const showSel = it.variants && it.variants.length > 1 && it.status !== "downloading" && !it.drm;
+    const vsig = showSel ? it.variants.map(variantLabel).join(",") : "";
+    if (vsig !== row.variants) {
+      row.variants = vsig;
+      p.selBox.textContent = "";
+      if (showSel) {
         const sel = document.createElement("select");
+        sel.title = "Qualité";
         it.variants.forEach((v, i) => {
           const o = document.createElement("option");
           o.value = i;
-          o.textContent = v.height ? `${v.height}p` : `${Math.round(v.bandwidth / 1000)} kb/s`;
+          o.textContent = variantLabel(v);
           sel.append(o);
         });
         sel.value = chosen.get(it.id) || 0;
         sel.addEventListener("change", () => chosen.set(it.id, +sel.value));
-        sub.append(sel);
+        p.selBox.append(sel);
       }
-      meta.append(name, sub);
+    }
 
-      const btn = document.createElement("button");
-      btn.className = "vdl";
-      btn.title = "Télécharger en MP4";
-      btn.innerHTML = it.status === "done" ? ICON_OK : ICON_DL;
-      btn.disabled = it.status === "downloading" || !!it.drm;
-      btn.addEventListener("click", () =>
-        chrome.runtime.sendMessage({ type: "tv-download", tabId: tab.id, id: it.id, variant: chosen.get(it.id) || 0 })
-      );
-      li.append(meta, btn);
-      if (it.status === "downloading") {
-        const bar = document.createElement("div");
-        bar.className = "vbar";
-        bar.style.width = `${Math.round(it.progress * 100)}%`;
-        li.append(bar);
-      }
-      list.append(li);
+    const a = action(it);
+    const asig = a.icon + "|" + !!a.ghost + "|" + !!a.disabled;
+    p.btn._action = a;
+    p.btn.title = a.title;
+    if (asig !== row.asig) {
+      row.asig = asig;
+      p.btn.className = "vdl" + (a.ghost ? " ghost" : "");
+      p.btn.disabled = !!a.disabled;
+      p.btn.replaceChildren(svg(a.icon));
     }
-    if (host && /(^|\.)youtube\.com$/.test(host) && !items.length) {
-      $("v-empty").textContent = "YouTube n'est pas pris en charge (flux signés et fragmentés).";
-    }
+    p.bar.hidden = it.status !== "downloading";
+    if (it.status === "downloading") p.bar.style.transform = `scaleX(${Math.max(0.02, it.progress || 0)})`;
   }
+
+  function renderVideos(items) {
+    lastItems = items;
+    const list = $("v-list");
+    const keep = new Set();
+    let prev = null;
+    for (const it of items) {
+      keep.add(it.id);
+      let row = rows.get(it.id);
+      if (!row) {
+        row = buildRow(it);
+        rows.set(it.id, row);
+        if (seen.has(it.id)) row.li.classList.remove("new");
+        seen.add(it.id);
+      }
+      updateRow(row, it);
+      // Keep DOM order equal to the item order without touching rows already in place.
+      const want = prev ? prev.nextSibling : list.firstChild;
+      if (want !== row.li) list.insertBefore(row.li, want);
+      prev = row.li;
+    }
+    for (const [id, row] of rows) {
+      if (!keep.has(id)) {
+        row.li.remove();
+        rows.delete(id);
+      }
+    }
+
+    const n = items.length;
+    $("v-count").hidden = n === 0;
+    $("v-count").textContent = n;
+    $("v-empty").hidden = n > 0;
+    $("v-empty-text").textContent = tab && host
+      ? "Aucune vidéo détectée. Lancez la vidéo, ou « Analyser la page » pour YouTube, Vimeo, X…"
+      : "Aucune vidéo sur cette page.";
+    updateBanner();
+  }
+
+  function updateBanner() {
+    const missing = companion && companion.state === "missing";
+    const needed = lastItems.some((i) => i.needsCompanion || i.kind === "ytdlp");
+    if (missing && needed) $("companion-banner").hidden = false;
+  }
+
+  function renderCompanion(st) {
+    companion = st || { state: "unknown" };
+    const box = $("companion-state");
+    box.textContent = "";
+    if (companion.state === "ok") {
+      box.append(`Compagnon prêt · yt-dlp ${companion.ytdlp || "?"}${companion.ffmpeg ? "" : " · ffmpeg absent"}`);
+      const up = document.createElement("button");
+      up.className = "link";
+      up.textContent = "Mettre à jour";
+      up.addEventListener("click", () => {
+        chrome.runtime.sendMessage({ type: "tv-companion-update" }).catch(() => {});
+        up.replaceWith(" · mise à jour lancée");
+      });
+      box.append(up);
+    } else if (companion.state === "missing") {
+      box.append("Compagnon yt-dlp non installé (YouTube, Vimeo, X…)");
+    } else if (companion.state === "error") {
+      box.append("Compagnon en erreur : " + String(companion.error || "").slice(0, 60));
+    }
+    updateBanner();
+  }
+
+  let companionAsked = false;
+  // The ping starts the companion process: only when the Videos tab is shown.
+  tabHooks.videos = () => {
+    if (companionAsked) return;
+    companionAsked = true;
+    chrome.runtime.sendMessage({ type: "tv-companion" }).then(renderCompanion, () => renderCompanion(null));
+  };
 
   async function loadVideos() {
     if (!tab) return renderVideos([]);
@@ -238,14 +462,86 @@
     }
   }
 
+  // Coalesce progress bursts into one render per frame.
+  let pendingItems = null;
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.type === "tv-popup-update" && tab && msg.tabId === tab.id) renderVideos(msg.items || []);
+    if (!msg || msg.type !== "tv-popup-update" || !tab || msg.tabId !== tab.id) return;
+    if (!pendingItems) requestAnimationFrame(() => {
+      renderVideos(pendingItems);
+      pendingItems = null;
+    });
+    pendingItems = msg.items || [];
+  });
+
+  if (!host) {
+    $("v-analyze").disabled = true;
+    $("v-target").disabled = true;
+  }
+
+  $("v-analyze").addEventListener("click", () => {
+    if (!tab || !host) return;
+    chrome.runtime.sendMessage({ type: "tv-analyze", tabId: tab.id }).catch(() => {});
+    toast("Analyse avec yt-dlp…");
   });
 
   $("v-target").addEventListener("click", async () => {
-    if (!tab) return;
-    await chrome.runtime.sendMessage({ type: "tv-target", tabId: tab.id });
+    if (!tab || !host) return;
+    await chrome.runtime.sendMessage({ type: "tv-target", tabId: tab.id }).catch(() => {});
     window.close();
+  });
+
+  /* One-click companion installer: a .cmd that embeds install.ps1 and the Python host. */
+  const isWindows = /Win/i.test(navigator.platform || navigator.userAgent);
+
+  async function buildInstaller() {
+    const [ps1, py] = await Promise.all(
+      ["companion/install.ps1", "companion/twilight_companion.py"].map((f) => fetch(chrome.runtime.getURL(f)).then((r) => r.text()))
+    );
+    const b64 = btoa(String.fromCharCode(...new TextEncoder().encode(py)));
+    const head = [
+      "@echo off",
+      "title Twilight - installation du compagnon yt-dlp",
+      'set "TWILIGHT_SETUP=%~f0"',
+      "powershell -NoProfile -ExecutionPolicy Bypass -Command \"$t=[IO.File]::ReadAllText($env:TWILIGHT_SETUP); $i=$t.IndexOf(':PS' + 'START'); try { iex $t.Substring($i + 9) } catch { Write-Host $_ -ForegroundColor Red }\"",
+      "echo.",
+      "pause",
+      "exit /b",
+      ":PSSTART",
+      `$EmbeddedPy = '${b64}'`,
+    ].join("\r\n");
+    return head + "\r\n" + ps1.replace(/\r?\n/g, "\r\n");
+  }
+
+  if (!isWindows) {
+    $("cb-text").textContent = "YouTube, Vimeo, X… passent par yt-dlp. Installeur automatique disponible sous Windows ; ailleurs : companion/install.ps1 (pwsh).";
+    $("cb-install").hidden = true;
+  }
+
+  $("cb-install").addEventListener("click", async () => {
+    const btn = $("cb-install");
+    btn.disabled = true;
+    try {
+      const text = await buildInstaller();
+      const url = URL.createObjectURL(new Blob([text], { type: "application/octet-stream" }));
+      const id = await chrome.downloads.download({ url, filename: "Twilight-compagnon.cmd", saveAs: false, conflictAction: "overwrite" });
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      $("cb-text").textContent = "Téléchargé : ouvrez Twilight-compagnon.cmd (si le navigateur le signale, choisissez « Conserver »). Il installe Python, yt-dlp et ffmpeg si besoin.";
+      try {
+        chrome.downloads.show(id);
+      } catch (e) {}
+    } catch (e) {
+      $("cb-text").textContent = "Échec : " + (e.message || e);
+    }
+    btn.disabled = false;
+  });
+
+  $("cb-check").addEventListener("click", async () => {
+    const st = await chrome.runtime.sendMessage({ type: "tv-companion" }).catch(() => null);
+    renderCompanion(st);
+    if (st && st.state === "ok") {
+      $("companion-banner").hidden = true;
+      toast("Compagnon détecté");
+    } else toast("Compagnon pas encore détecté");
   });
 
   const { videoAlert = true } = await chrome.storage.sync.get("videoAlert");
@@ -285,11 +581,14 @@
     await copyHex(hex);
   });
 
+  let openedByShortcut = false;
   // Opened by the keyboard shortcut: focus the button, Enter launches the eyedropper.
   try {
     const { pickShortcut } = await chrome.storage.session.get("pickShortcut");
     if (pickShortcut && Date.now() - pickShortcut < 5000 && !pickBtn.disabled) {
       chrome.storage.session.remove("pickShortcut");
+      openedByShortcut = true;
+      showTab("picker", false);
       pickBtn.focus();
       $("pick-sub").textContent = "Appuyez sur Entrée pour lancer la pipette";
       $("pick-sub").classList.add("hint");
@@ -307,13 +606,16 @@
     }
   }
 
+  let shownHistory = null;
   async function renderHistory() {
     const history = await T.getHistory();
+    const before = new Set(shownHistory || history);
+    shownHistory = history;
     const box = $("swatches");
     box.textContent = "";
     history.forEach((hex, n) => {
       const b = document.createElement("button");
-      b.className = "swatch";
+      b.className = "swatch" + (before.has(hex) && !first ? "" : " new");
       b.style.background = hex;
       b.style.setProperty("--n", n);
       b.dataset.hex = hex;
@@ -323,7 +625,9 @@
     });
     $("history-empty").hidden = history.length > 0;
     $("clear").hidden = history.length === 0;
+    first = false;
   }
+  let first = true;
 
   $("clear").addEventListener("click", () => chrome.storage.local.set({ history: [] }));
 
@@ -350,6 +654,7 @@
     if (area === "local" && changes.history) renderHistory();
   });
 
+  if (current === "videos") tabHooks.videos(); // hook registered after the first showTab
   setFavicon();
   loadVideos();
   renderDark(await S.getSettings());

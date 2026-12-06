@@ -1,14 +1,15 @@
 /* Twilight — video downloader, background part.
  * Detects videos per tab (network responses + DOM reports from src/video/detect.js),
- * downloads direct files with chrome.downloads and HLS streams through TwilightHLS
- * (offscreen document on Chrome, the background page itself on Firefox). */
+ * downloads direct files with chrome.downloads, HLS streams through TwilightHLS
+ * (offscreen document on Chrome, the background page itself on Firefox), and site
+ * pages (YouTube, Vimeo, X, TikTok…) through the native companion (yt-dlp). */
 (function (g) {
   "use strict";
   if (g.TwilightVideo) return;
 
   const VIDEO_EXT = /\.(mp4|m4v|webm|mov|mkv|ogv)(\?|#|$)/i;
   const HLS_EXT = /\.m3u8(\?|#|$)/i;
-  // YouTube streams are signed, split audio/video fragments: not supported.
+  // YouTube's own stream fragments are never useful as files: YouTube goes through yt-dlp.
   const SKIP_HOST = /(^|\.)(googlevideo\.com|youtube\.com|youtube-nocookie\.com|ytimg\.com)$/i;
   const SEGMENT = /\.(ts|m4s|aac|m4a|mp3|vtt|webvtt)(\?|#|$)|[?&](range|bytestart|bytes)=|\/(seg|segment|chunk|frag)[-_]?\d/i;
   const MIN_SIZE = 400 * 1024;
@@ -34,7 +35,7 @@
     return [...t.items.values()]
       .filter((i) => !(i.kind === "hls" && children.has(i.url)))
       .sort((a, b) => (b.focus || 0) - (a.focus || 0) || a.id - b.id)
-      .map((i) => ({ ...i, title: t.title }));
+      .map((i) => ({ ...i, title: i.title || t.title, thumb: i.thumb || (i.frameId ? "" : t.thumb) || "" }));
   }
 
   function addItem(tabId, data) {
@@ -45,7 +46,7 @@
     } catch (e) {
       return;
     }
-    if (SKIP_HOST.test(host)) return;
+    if (data.kind !== "ytdlp" && SKIP_HOST.test(host)) return;
     const t = tabState(tabId);
     const url = cleanUrl(data.url);
     for (const it of t.items.values()) {
@@ -66,9 +67,13 @@
       focus: data.focus || 0,
       status: "idle",
       progress: 0,
+      generic: !!data.generic,
+      analyze: !!data.analyze,
+      thumb: data.thumb || (g.TwilightVideoSites ? g.TwilightVideoSites.quickThumb(url) : ""),
     };
     t.items.set(item.id, item);
     if (item.kind === "hls") probeHls(tabId, item);
+    if (item.kind === "ytdlp") probeYtdlp(tabId, item);
     notify(tabId);
     return item;
   }
@@ -87,6 +92,43 @@
       item.probeError = String(e.message || e);
     }
     notify(tabId);
+  }
+
+  /** yt-dlp messages are English and long: keep the useful part, in French. */
+  function friendlyError(err, analyze) {
+    const e = String(err || "");
+    if (/unsupported url/i.test(e)) return analyze ? "Aucune vidéo reconnue par yt-dlp sur cette page" : "Page non prise en charge par yt-dlp";
+    if (/sign in|login|cookies/i.test(e)) return "Connexion requise sur le site";
+    if (/private/i.test(e)) return "Vidéo privée";
+    if (/403|forbidden/i.test(e)) return "Refusé (403) : mettez à jour yt-dlp";
+    if (/not available|unavailable|removed/i.test(e)) return "Vidéo indisponible";
+    return e.slice(0, 120) || "Analyse impossible";
+  }
+
+  function probeYtdlp(tabId, item) {
+    item.probing = true;
+    g.TwilightCompanion.probe(`p${item.id}`, item.url, (m) => {
+      item.probing = false;
+      if (m.type === "probe") {
+        item.title = m.title;
+        item.duration = m.duration;
+        item.extractor = m.extractor;
+        item.thumb = m.thumbnail || item.thumb;
+        item.live = m.live;
+        item.variants = (m.heights || []).map((h) => ({ height: h }));
+      } else if (m.missing) {
+        item.needsCompanion = true;
+      } else if (item.analyze) {
+        item.probeError = friendlyError(m.error, true);
+      } else if (item.generic) {
+        // "Maybe yt-dlp knows this player": it does not, drop the suggestion.
+        const t = tabs.get(tabId);
+        if (t) t.items.delete(item.id);
+      } else {
+        item.probeError = friendlyError(m.error, false);
+      }
+      notify(tabId);
+    });
   }
 
   const notifyTimers = new Map();
@@ -147,14 +189,44 @@
 
   /* ---------- Referer for extension-side requests ---------- */
 
-  let ruleId = 9000;
-  /** Run fn while extension requests (offscreen fetches, downloads) carry the page Referer. */
-  async function withReferer(tabId, fn) {
+  const RULE_BASE = 9000;
+  let ruleId = RULE_BASE;
+  // Rules left by a worker that was killed mid-download would stay for the whole session.
+  if (chrome.declarativeNetRequest && chrome.declarativeNetRequest.getSessionRules) {
+    chrome.declarativeNetRequest
+      .getSessionRules()
+      .then((rules) => {
+        const ids = rules.map((r) => r.id).filter((id) => id >= RULE_BASE);
+        if (ids.length) return chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: ids });
+      })
+      .catch(() => {});
+  }
+
+  /** "cdn.media.example.com" -> ["cdn.media.example.com", "example.com"] */
+  function domainsFor(url) {
+    try {
+      const h = new URL(url).hostname;
+      const parts = h.split(".");
+      const out = [h];
+      if (parts.length > 2 && !/^\d+$/.test(parts[parts.length - 1])) out.push(parts.slice(-2).join("."));
+      return out;
+    } catch (e) {
+      return [];
+    }
+  }
+
+  /**
+   * Run fn while extension requests (offscreen fetches, downloads) to the media's hosts
+   * carry the page Referer. Limited to those hosts: other extension requests made meanwhile
+   * (CSS proxy for other tabs…) must not leak the page URL.
+   */
+  async function withReferer(tabId, fn, mediaUrl) {
     const t = tabs.get(tabId);
     const page = t && t.pageUrl;
     const dnr = chrome.declarativeNetRequest;
-    if (!page || !dnr || !dnr.updateSessionRules) return fn();
-    const id = ++ruleId;
+    const domains = [...new Set([...domainsFor(mediaUrl), ...domainsFor(page)])];
+    if (!page || !dnr || !dnr.updateSessionRules || !domains.length) return fn();
+    const id = ++ruleId + Math.floor(Math.random() * 1000) * 100; // unique across worker restarts
     let origin = "";
     try {
       origin = new URL(page).origin;
@@ -172,7 +244,7 @@
                 ...(origin ? [{ header: "Origin", operation: "set", value: origin }] : []),
               ],
             },
-            condition: { tabIds: [-1], resourceTypes: ["xmlhttprequest", "media", "other", "main_frame", "sub_frame"] },
+            condition: { tabIds: [-1], requestDomains: domains, resourceTypes: ["xmlhttprequest", "media", "other", "main_frame", "sub_frame"] },
           },
         ],
       });
@@ -208,16 +280,21 @@
 
   function waitDownload(downloadId, onProgress) {
     return new Promise((resolve, reject) => {
+      const fail = (msg) => {
+        clearInterval(timer);
+        reject(new Error(msg));
+      };
       const timer = setInterval(async () => {
-        const [d] = await chrome.downloads.search({ id: downloadId });
-        if (!d) return;
-        if (d.totalBytes > 0 && onProgress) onProgress(d.bytesReceived / d.totalBytes);
-        if (d.state === "complete") {
-          clearInterval(timer);
-          resolve();
-        } else if (d.state === "interrupted") {
-          clearInterval(timer);
-          reject(new Error(d.error || "Interrompu"));
+        try {
+          const [d] = await chrome.downloads.search({ id: downloadId });
+          if (!d) return fail("Téléchargement supprimé");
+          if (d.totalBytes > 0 && onProgress) onProgress(d.bytesReceived / d.totalBytes);
+          if (d.state === "complete") {
+            clearInterval(timer);
+            resolve();
+          } else if (d.state === "interrupted") fail(d.error || "Interrompu");
+        } catch (e) {
+          fail(String((e && e.message) || e));
         }
       }, 500);
     });
@@ -227,7 +304,7 @@
     const t = tabState(tabId);
     const id = await withReferer(tabId, () =>
       chrome.downloads.download({ url: item.url, filename: filename(t.title, item, extFor(item)), conflictAction: "uniquify" })
-    );
+    , item.url);
     await waitDownload(id, (p) => setStatus(tabId, item, "downloading", { progress: p }));
   }
 
@@ -264,14 +341,34 @@
       // Firefox: background page has a DOM.
       const out = await g.TwilightHLS.download(item.url, { variant, onProgress });
       return out.map((f) => ({ url: URL.createObjectURL(f.blob), ext: f.ext, suffix: f.suffix || "" }));
-    });
+    }, item.url);
 
     for (const f of files) {
       const id = await chrome.downloads.download({ url: f.url, filename: filename(t.title, item, f.ext, f.suffix), conflictAction: "uniquify" });
-      await waitDownload(id).catch(() => {});
-      if (chrome.offscreen) chrome.runtime.sendMessage({ target: "offscreen", type: "tv-revoke", url: f.url }).catch(() => {});
-      else URL.revokeObjectURL(f.url);
+      try {
+        await waitDownload(id); // an interrupted save is an error, not "done"
+      } finally {
+        if (chrome.offscreen) chrome.runtime.sendMessage({ target: "offscreen", type: "tv-revoke", url: f.url }).catch(() => {});
+        else URL.revokeObjectURL(f.url);
+      }
     }
+  }
+
+  function downloadYtdlp(tabId, item, variant) {
+    if (item.needsCompanion) throw new Error("Compagnon non installé");
+    const v = item.variants && item.variants[variant];
+    return new Promise((resolve, reject) => {
+      g.TwilightCompanion.download(`d${item.id}`, item.url, v ? v.height : 0, (m) => {
+        if (m.type === "progress") setStatus(tabId, item, "downloading", { progress: m.p, speed: m.speed, eta: m.eta });
+        else if (m.type === "done") {
+          item.file = m.file;
+          resolve();
+        } else if (m.type === "error") {
+          if (m.missing) item.needsCompanion = true;
+          reject(new Error(m.error || "Erreur"));
+        }
+      });
+    });
   }
 
   async function startDownload(tabId, itemId, variant = 0) {
@@ -282,6 +379,7 @@
     setStatus(tabId, item, "downloading", { progress: 0, error: "" });
     try {
       if (item.kind === "hls") await downloadHls(tabId, item, variant);
+      else if (item.kind === "ytdlp") await downloadYtdlp(tabId, item, variant);
       else await downloadFile(tabId, item);
       setStatus(tabId, item, "done", { progress: 1 });
     } catch (e) {
@@ -294,7 +392,10 @@
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg || typeof msg.type !== "string" || !msg.type.startsWith("tv-")) return false;
-    const tabId = sender.tab ? sender.tab.id : msg.tabId;
+    // Extension pages (popup, even opened in a tab) name the tab; content scripts are their tab.
+    const fromPage = (sender.url || "").startsWith(chrome.runtime.getURL(""));
+    const tabId = fromPage || !sender.tab ? msg.tabId : sender.tab.id;
+    if (fromPage) sender = { ...sender, tab: undefined };
 
     switch (msg.type) {
       case "tv-dom": // from detect.js
@@ -302,11 +403,63 @@
           const s = tabState(tabId);
           if (sender.frameId === 0) {
             s.title = msg.title || s.title;
+            if (msg.thumb && /^https:/.test(msg.thumb)) s.thumb = msg.thumb;
             s.pageUrl = cleanUrl(sender.tab.url || "");
           }
           for (const u of msg.urls || []) addItem(tabId, { url: u, frameId: sender.frameId });
         }
         break;
+      case "tv-site": // video page URLs (YouTube, Vimeo…) from detect.js
+        if (sender.tab) {
+          const s = tabState(tabId);
+          if (sender.frameId === 0) s.pageUrl = cleanUrl(sender.tab.url || "");
+          for (const u of msg.urls || []) addItem(tabId, { url: u, kind: "ytdlp", generic: !!msg.generic, frameId: sender.frameId });
+        }
+        break;
+      case "tv-analyze": // popup: "Analyser cette page" with yt-dlp
+        chrome.tabs
+          .get(tabId)
+          .then((t) => {
+            // Canonical video URL when the page is a known video page, else the page as is.
+            const canon = g.TwilightVideoSites && g.TwilightVideoSites.siteUrl(t.url);
+            const it = addItem(tabId, { url: canon || t.url, kind: "ytdlp", analyze: !canon });
+            // Analyse again after a failure (the user asked explicitly).
+            if (it && it.probeError && !it.probing) {
+              it.probeError = "";
+              probeYtdlp(tabId, it);
+            }
+          })
+          .catch(() => {});
+        break;
+      case "tv-companion":
+        g.TwilightCompanion.ping().then((st) => {
+          // Just installed: retry the items that were waiting for it.
+          if (st && st.state === "ok") {
+            for (const [tid, t] of tabs) {
+              for (const it of t.items.values()) {
+                if (it.kind === "ytdlp" && it.needsCompanion) {
+                  it.needsCompanion = false;
+                  probeYtdlp(tid, it);
+                }
+              }
+            }
+          }
+          sendResponse(st);
+        });
+        return true;
+      case "tv-companion-update":
+        g.TwilightCompanion.update();
+        break;
+      case "tv-reveal": {
+        const it = tabs.get(tabId) && tabs.get(tabId).items.get(msg.id);
+        if (it && it.file) g.TwilightCompanion.reveal(it.file);
+        break;
+      }
+      case "tv-cancel": {
+        const it = tabs.get(tabId) && tabs.get(tabId).items.get(msg.id);
+        if (it && it.kind === "ytdlp") g.TwilightCompanion.cancel(`d${it.id}`);
+        break;
+      }
       case "tv-target-pick": { // a video element was clicked in target mode
         const now = Date.now();
         if (msg.url) addItem(tabId, { url: msg.url, frameId: sender.frameId, focus: now });
@@ -321,6 +474,11 @@
         break;
       }
       case "tv-list":
+        if (!tabs.has(tabId) && tabId >= 0) {
+          // Worker restarted since the page loaded: ask every frame to report again.
+          tabState(tabId);
+          chrome.tabs.sendMessage(tabId, { type: "tv-rescan" }).catch(() => {});
+        }
         sendResponse({ items: visibleItems(tabId) });
         return false;
       case "tv-download":

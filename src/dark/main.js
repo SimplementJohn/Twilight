@@ -10,8 +10,23 @@
   const S = globalThis.TwilightSettings;
   const C = globalThis.TwilightColor;
   const R = globalThis.TwilightRewriter;
-  const host = S.cleanHost(location.hostname);
-  const siteFix = globalThis.TwilightSites ? globalThis.TwilightSites.forHost(host) : null;
+  // Site settings follow the tab: an iframe uses its top page's host (excluding example.com
+  // also leaves its embeds alone). Chrome: ancestorOrigins; Firefox: same-origin top only.
+  function topHostname() {
+    if (window === window.top) return location.hostname;
+    try {
+      const ao = location.ancestorOrigins;
+      if (ao && ao.length) return new URL(ao[ao.length - 1]).hostname;
+    } catch (e) {}
+    try {
+      return window.top.location.hostname;
+    } catch (e) {
+      return location.hostname;
+    }
+  }
+  const host = S.cleanHost(topHostname());
+  const frameHost = S.cleanHost(location.hostname);
+  const siteFix = globalThis.TwilightSites ? globalThis.TwilightSites.forHost(frameHost) : null; // CSS fixes target the frame's own site
 
   const BASE_CSS = `
 html{background-color:#191919 !important;color-scheme:dark !important}
@@ -56,11 +71,17 @@ html{background-color:#191919 !important;color-scheme:dark !important}
 
   function fetchRemote(url, depth = 0) {
     if (remoteCss.has(url) || depth > 2) return;
+    if (!chrome.runtime || !chrome.runtime.id) return; // orphaned after an extension reload
     remoteCss.set(url, null);
     chrome.runtime
       .sendMessage({ type: "twilight-fetch-css", url })
       .then((res) => {
-        if (!res || !res.ok) {
+        if (!res) {
+          // No answer: the background is restarting (or was just reloaded). Retry a few times.
+          retryRemote(url, depth);
+          return;
+        }
+        if (!res.ok) {
           remoteCss.set(url, "");
           return;
         }
@@ -77,11 +98,34 @@ html{background-color:#191919 !important;color-scheme:dark !important}
           } catch (e) {}
         });
         remoteCss.set(url, { css, imports });
+        remoteVersion++;
         imports.forEach((u) => fetchRemote(u, depth + 1));
-        sheetCache = new WeakMap(); // sheets that @import this URL cached "" for it
-        schedule();
+        // Only readable sheets that @import this URL cached "" for it.
+        if (importedUrls.has(url)) sheetCache = new WeakMap();
+        markSheetsDirty();
       })
-      .catch(() => remoteCss.set(url, ""));
+      .catch(() => retryRemote(url, depth));
+  }
+
+  const remoteTries = new Map();
+  function retryRemote(url, depth) {
+    const n = (remoteTries.get(url) || 0) + 1;
+    remoteTries.set(url, n);
+    if (n > 3) {
+      remoteCss.set(url, "");
+      return;
+    }
+    setTimeout(() => {
+      remoteCss.delete(url);
+      fetchRemote(url, depth);
+    }, 800 * n);
+  }
+
+  let remoteVersion = 0; // bumped when a remote sheet arrives
+  const importedUrls = new Set(); // @import targets found inside readable sheets
+  function onImport(url) {
+    importedUrls.add(url);
+    fetchRemote(url);
   }
 
   function remoteText(url, seen = new Set()) {
@@ -106,19 +150,25 @@ html{background-color:#191919 !important;color-scheme:dark !important}
     }
     const cached = sheetCache.get(sheet);
     if (cached && cached.n === rules.length) return cached.css;
-    const css = R.wrapMedia(R.processRules(rules, (u) => fetchRemote(u)), sheet.media && sheet.media.mediaText);
+    const css = R.wrapMedia(R.processRules(rules, onImport), sheet.media && sheet.media.mediaText);
     sheetCache.set(sheet, { n: rules.length, css });
+    sheetsChanged = true;
     return css;
   }
+
+  let sheetsChanged = false; // set by sheetCss on a cache miss
+  let lastSheets = [];
+  let lastRemoteCount = -1;
 
   function rebuildSheets(secondPass = false) {
     if (!running) return;
     const varsBefore = R.varsVersion;
+    sheetsChanged = secondPass;
     const parts = [];
     const sheets = [...document.styleSheets];
     if (document.adoptedStyleSheets) sheets.push(...document.adoptedStyleSheets);
-    for (const sheet of sheets) {
-      if (sheet.disabled || isOwn(sheet)) continue;
+    const active = sheets.filter((sh) => !sh.disabled && !isOwn(sh));
+    for (const sheet of active) {
       const css = sheetCss(sheet);
       if (css) parts.push(css);
     }
@@ -128,7 +178,16 @@ html{background-color:#191919 !important;color-scheme:dark !important}
       sheetCache = new WeakMap();
       return rebuildSheets(true);
     }
-    if (siteFix && siteFix.css) parts.push(`/* Twilight site fix: ${host} */\n${siteFix.css}`);
+    // Nothing new (same sheets, all cached, no remote CSS arrived): skip the big join/compare.
+    const remoteCount = remoteVersion;
+    const sameList = active.length === lastSheets.length && active.every((sh, i) => sh === lastSheets[i]);
+    if (!sheetsChanged && sameList && remoteCount === lastRemoteCount && lastCss) {
+      keepLast();
+      return;
+    }
+    lastSheets = active;
+    lastRemoteCount = remoteCount;
+    if (siteFix && siteFix.css) parts.push(`/* Twilight site fix: ${frameHost} */\n${siteFix.css}`);
     const css = parts.join("\n");
     if (css !== lastCss) {
       lastCss = css;
@@ -145,35 +204,61 @@ html{background-color:#191919 !important;color-scheme:dark !important}
 
   /* ---------- Scheduling ---------- */
 
+  // Three kinds of work, done only when needed: stylesheet rebuild (style/link added or
+  // changed), inline rewrite of one element (style attribute changed), subtree scan (nodes added).
+  let sheetsDirty = true;
+  const attrEls = new Set();
+
   function schedule() {
     if (timer || !running) return;
     timer = setTimeout(flush, 30);
   }
 
+  function markSheetsDirty() {
+    sheetsDirty = true;
+    schedule();
+  }
+
   function flush() {
     timer = null;
     if (!running) return;
-    rebuildSheets(); // first: fills the custom property registry used by inline styles
+    if (sheetsDirty) {
+      sheetsDirty = false;
+      rebuildSheets(); // first: fills the custom property registry used by inline styles
+    }
+    for (const el of attrEls) {
+      if (el.isConnected) R.processInline(el);
+    }
+    attrEls.clear();
     for (const el of pendingEls) {
       if (el.isConnected) R.processInlineTree(el);
     }
     pendingEls.clear();
   }
 
+  const isStyleNode = (n) => n.localName === "style" || (n.localName === "link" && /stylesheet/i.test(n.rel || ""));
+
   function onMutations(list) {
     for (const m of list) {
+      const t = m.target;
       if (m.type === "attributes") {
-        pendingEls.add(m.target);
+        // Our own overlays (video pill, target box) are not recolored.
+        if (t.closest && t.closest("[data-twilight-video]")) continue;
+        attrEls.add(t);
         continue;
       }
-      const t = m.target;
-      if (t.nodeType === 1 && (t.localName === "style" || t.hasAttribute?.("data-twilight"))) {
-        // text of a <style> changed (ignore our own nodes)
+      if (t.nodeType === 1 && t.hasAttribute && t.hasAttribute("data-twilight")) continue; // our nodes
+      if (t.localName === "style") {
+        sheetsDirty = true; // CSS-in-JS rewrote a <style>
         continue;
       }
       for (const n of m.addedNodes) {
-        if (n.nodeType !== 1 || n.hasAttribute("data-twilight")) continue;
+        if (n.nodeType !== 1 || n.hasAttribute("data-twilight") || n.hasAttribute("data-twilight-video")) continue;
+        if (isStyleNode(n) || (n.firstElementChild && n.getElementsByTagName("style").length)) sheetsDirty = true;
         pendingEls.add(n);
+      }
+      for (const n of m.removedNodes) {
+        if (n.nodeType === 1 && isStyleNode(n)) sheetsDirty = true;
       }
     }
     schedule();
@@ -181,7 +266,7 @@ html{background-color:#191919 !important;color-scheme:dark !important}
 
   function onLoadCapture(e) {
     const t = e.target;
-    if (t && (t.localName === "link" || t.localName === "style")) schedule();
+    if (t && (t.localName === "link" || t.localName === "style")) markSheetsDirty();
   }
 
   /* ---------- Already-dark detection ---------- */
@@ -203,12 +288,39 @@ html{background-color:#191919 !important;color-scheme:dark !important}
       // A real dark theme has a dark background AND light text; a dark html background
       // behind light content cards (or a loading splash) must not switch Twilight off.
       const text = C.parseColor(getComputedStyle(document.body || document.documentElement).color);
-      result = C.luminance(c) < 0.15 && !!text && C.luminance(text) > 0.35;
+      result = (C.luminance(c) < 0.15 && !!text && C.luminance(text) > 0.35) || samplesDark(pick);
     } finally {
       own.forEach((s) => s.sheet && (s.sheet.disabled = false));
       if (!result) roots.forEach((el) => R.processInline(el));
     }
     return result;
+  }
+
+  /** App shells (YouTube: transparent body, colors on <ytd-app>): sample what is on screen. */
+  function samplesDark(pick) {
+    const w = innerWidth, h = innerHeight;
+    if (!w || !h || !document.elementFromPoint) return false;
+    const fallback = pick(document.body) || pick(document.documentElement) || { r: 255, g: 255, b: 255, a: 1 };
+    let dark = 0, total = 0;
+    for (const [x, y] of [[0.5, 0.5], [0.25, 0.3], [0.75, 0.7], [0.5, 0.12], [0.15, 0.8]]) {
+      let el = document.elementFromPoint(w * x, h * y);
+      if (!el || el.closest("[data-twilight-video]")) continue;
+      total++;
+      let bg = null;
+      // Skip inline colors we rewrote ourselves: they would make a light site look dark.
+      for (let n = el; n && !bg; n = n.parentElement) bg = R.wroteInline(n, "background-color") ? null : pick(n);
+      bg = bg || fallback;
+      if (C.luminance(bg) >= 0.15) continue;
+      // Text color only means something on an element that holds text.
+      const hasText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+      if (!hasText) {
+        dark++;
+        continue;
+      }
+      const text = R.wroteInline(el, "color") ? null : C.parseColor(getComputedStyle(el).color);
+      if (text && C.luminance(text) > 0.35) dark++;
+    }
+    return total >= 3 && dark >= total - 1;
   }
 
   function checkNativeDark() {
@@ -251,6 +363,37 @@ html{background-color:#191919 !important;color-scheme:dark !important}
 
   const hexOf = (c) => (c ? "#" + [c.r, c.g, c.b].map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase() : "");
 
+  /** Original site rule that sets prop on el (readable sheets only), for the report. */
+  function sourceRule(el, props) {
+    let found = null;
+    const visit = (rules) => {
+      for (let i = rules.length - 1; i >= 0 && !found; i--) {
+        const r = rules[i];
+        try {
+          if (r.cssRules && r.cssRules.length && !r.style) visit(r.cssRules);
+          else if (r.style && r.selectorText && el.matches(r.selectorText)) {
+            for (const p of props) {
+              const v = r.style.getPropertyValue(p);
+              if (v) {
+                found = `${r.selectorText.slice(0, 90)} { ${p}: ${v.slice(0, 80)} }`;
+                break;
+              }
+            }
+          }
+        } catch (e) {}
+      }
+    };
+    const sheets = [...document.styleSheets].filter((sh) => !isOwn(sh)).reverse();
+    for (const sh of sheets) {
+      if (found) break;
+      try {
+        visit(sh.cssRules);
+      } catch (e) {}
+    }
+    if (!found && el.getAttribute("style")) found = `style="${el.getAttribute("style").slice(0, 100)}"`;
+    return found || "(introuvable : feuille cross-origin ou style calculé)";
+  }
+
   function diagnose() {
     const report = {
       url: location.href,
@@ -259,10 +402,11 @@ html{background-color:#191919 !important;color-scheme:dark !important}
       detectedAsAlreadyDark: nativeDark,
       siteFix: !!siteFix,
       viewport: `${innerWidth}x${innerHeight}`,
-      sheets: { total: 0, readable: 0, crossOrigin: 0, fetched: 0, fetchFailed: 0 },
+      sheets: { total: 0, readable: 0, crossOrigin: 0, fetched: 0, fetchFailed: 0, failedUrls: [] },
       overrideCssBytes: lastCss.length,
       lightAreas: [],
       lowContrastText: [],
+      formFields: [],
       darkIcons: [],
     };
     for (const sheet of document.styleSheets) {
@@ -275,14 +419,19 @@ html{background-color:#191919 !important;color-scheme:dark !important}
         report.sheets.crossOrigin++;
       }
     }
-    for (const v of remoteCss.values()) {
+    for (const [url, v] of remoteCss) {
       if (v && typeof v === "object") report.sheets.fetched++;
-      else if (v === "") report.sheets.fetchFailed++;
+      else if (v === "") {
+        report.sheets.fetchFailed++;
+        if (report.sheets.failedUrls.length < 5) report.sheets.failedUrls.push(url.slice(0, 120));
+      }
     }
     if (!document.body) return report;
 
+    const lightEls = [];
+    const textGroups = new Map(); // "color|bg" -> group
     const els = document.body.querySelectorAll("*");
-    const limit = Math.min(els.length, 5000);
+    const limit = Math.min(els.length, 6000);
     for (let i = 0; i < limit; i++) {
       const el = els[i];
       if (el.closest("[data-twilight],[data-twilight-video]")) continue;
@@ -292,29 +441,45 @@ html{background-color:#191919 !important;color-scheme:dark !important}
       if (cs.display === "none" || cs.visibility === "hidden" || +cs.opacity === 0) continue;
 
       const bg = C.parseColor(cs.backgroundColor);
-      if (bg && bg.a > 0.8 && C.luminance(bg) > 0.45 && r.width * r.height > 2500 && report.lightAreas.length < 25) {
-        report.lightAreas.push({ selector: selectorOf(el), background: hexOf(bg), size: `${Math.round(r.width)}x${Math.round(r.height)}` });
+      if (bg && bg.a > 0.8 && C.luminance(bg) > 0.45 && r.width * r.height > 2500 && lightEls.length < 15) {
+        // Nested light boxes are the same problem: keep the outermost one.
+        if (!lightEls.some((o) => o.contains(el))) {
+          lightEls.push(el);
+          report.lightAreas.push({ selector: selectorOf(el), background: hexOf(bg), size: `${Math.round(r.width)}x${Math.round(r.height)}`, el });
+        }
+      }
+
+      const field = el.localName === "input" || el.localName === "textarea" || el.localName === "select";
+      if (field && report.formFields.length < 12 && !/^(hidden|checkbox|radio|range|color|file|image|submit|button|reset)$/i.test(el.type || "")) {
+        const fg = C.parseColor(cs.color);
+        const under = effectiveBg(el);
+        if (fg) {
+          const ratio = contrast(fg, under);
+          report.formFields.push({ selector: selectorOf(el), type: el.type || el.localName, color: hexOf(fg), background: hexOf(under), ratio: +ratio.toFixed(2), ok: ratio >= 4.5 ? "oui" : "NON", el });
+        }
       }
 
       const ownText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 1);
-      if (ownText && report.lowContrastText.length < 30) {
+      if (ownText) {
         const fg = C.parseColor(cs.color);
         const under = effectiveBg(el);
         if (fg && fg.a > 0.5) {
           const ratio = contrast(fg, under);
           if (ratio < 3) {
-            report.lowContrastText.push({
-              selector: selectorOf(el),
-              text: el.textContent.trim().replace(/\s+/g, " ").slice(0, 50),
-              color: hexOf(fg),
-              background: hexOf(under),
-              ratio: +ratio.toFixed(2),
-            });
+            const key = hexOf(fg) + "|" + hexOf(under);
+            let g = textGroups.get(key);
+            if (!g) {
+              if (textGroups.size >= 12) continue;
+              textGroups.set(key, (g = { color: hexOf(fg), background: hexOf(under), ratio: +ratio.toFixed(2), count: 0, examples: [], el }));
+            }
+            g.count++;
+            if (g.examples.length < 3) g.examples.push(el.textContent.trim().replace(/\s+/g, " ").slice(0, 30));
+            if (!g.selector) g.selector = selectorOf(el);
           }
         }
       }
 
-      if ((el.localName === "svg" || el.localName === "path" || el.localName === "use") && report.darkIcons.length < 20) {
+      if ((el.localName === "svg" || el.localName === "path" || el.localName === "use") && report.darkIcons.length < 12) {
         const fill = C.parseColor(cs.fill);
         const under = effectiveBg(el);
         if (fill && fill.a > 0.5 && cs.fill !== "none" && contrast(fill, under) < 2) {
@@ -322,6 +487,14 @@ html{background-color:#191919 !important;color-scheme:dark !important}
         }
       }
     }
+    report.lowContrastText = [...textGroups.values()].sort((a, b) => b.count - a.count);
+    report.lowContrastText.forEach((g) => (g.examples = g.examples.map((e) => `« ${e} »`).join(", ")));
+
+    // Where each problem comes from: the site rule behind it (a handful of lookups only).
+    for (const row of report.lightAreas.slice(0, 8)) row.source = sourceRule(row.el, ["background-color", "background"]);
+    for (const row of report.lowContrastText.slice(0, 8)) row.source = sourceRule(row.el, ["color"]);
+    for (const row of report.formFields.filter((f) => f.ok === "NON").slice(0, 6)) row.source = sourceRule(row.el, ["color", "-webkit-text-fill-color"]);
+    for (const list of [report.lightAreas, report.lowContrastText, report.formFields]) list.forEach((row) => delete row.el);
     return report;
   }
 
@@ -356,6 +529,7 @@ html{background-color:#191919 !important;color-scheme:dark !important}
       attributeFilter: ["style", "bgcolor", "fill", "stroke", "color"],
     });
     document.addEventListener("load", onLoadCapture, true);
+    // Safety net for changes no mutation reports (insertRule, adoptedStyleSheets): cheap when nothing changed.
     interval = setInterval(() => document.visibilityState === "visible" && rebuildSheets(), 2000);
 
     pendingEls.add(root);
@@ -366,7 +540,10 @@ html{background-color:#191919 !important;color-scheme:dark !important}
     } else {
       checkNativeDark();
     }
-    window.addEventListener("load", checkNativeDark, { once: true });
+    window.addEventListener("load", () => {
+      checkNativeDark();
+      setTimeout(checkNativeDark, 1500); // SPAs render (and pick their theme) after load
+    }, { once: true });
   }
 
   function stop() {
@@ -379,6 +556,9 @@ html{background-color:#191919 !important;color-scheme:dark !important}
     observer = null;
     document.removeEventListener("load", onLoadCapture, true);
     pendingEls.clear();
+    attrEls.clear();
+    lastSheets = [];
+    sheetsDirty = true;
     baseStyle && baseStyle.remove();
     mainStyle && mainStyle.remove();
     if (mainStyle) mainStyle.textContent = "";

@@ -14,10 +14,10 @@ chrome.runtime.onMessage.addListener((msg) => {
     })
       .then((files) => {
         const out = files.map((f) => ({ url: URL.createObjectURL(f.blob), ext: f.ext, suffix: f.suffix || "" }));
-        chrome.runtime.sendMessage({ type: "tv-hls-done", job: msg.job, files: out });
+        chrome.runtime.sendMessage({ type: "tv-hls-done", job: msg.job, files: out }).catch(() => {});
       })
       .catch((e) => {
-        chrome.runtime.sendMessage({ type: "tv-hls-done", job: msg.job, error: String((e && e.message) || e) });
+        chrome.runtime.sendMessage({ type: "tv-hls-done", job: msg.job, error: String((e && e.message) || e) }).catch(() => {});
       });
   } else if (msg.type === "tv-revoke") {
     URL.revokeObjectURL(msg.url);

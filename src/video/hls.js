@@ -121,7 +121,12 @@
     if (!keyCache.has(key.uri)) {
       keyCache.set(
         key.uri,
-        fetchBuf(key.uri, null, signal).then((raw) => crypto.subtle.importKey("raw", raw, "AES-CBC", false, ["decrypt"]))
+        fetchBuf(key.uri, null, signal)
+          .then((raw) => crypto.subtle.importKey("raw", raw, "AES-CBC", false, ["decrypt"]))
+          .catch((e) => {
+            keyCache.delete(key.uri); // retry on the next download
+            throw e;
+          })
       );
     }
     const cryptoKey = await keyCache.get(key.uri);

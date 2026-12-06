@@ -2,7 +2,7 @@
  * Dark theme: badge, shortcut, cross-origin CSS proxy. Picker shortcut. Video downloader: src/video/bg.js. */
 if (typeof importScripts === "function" && typeof TwilightSettings === "undefined") {
   // Chrome service worker. Firefox loads the same files through manifest background.scripts.
-  importScripts("shared/settings.js", "video/hls.js", "video/bg.js");
+  importScripts("shared/settings.js", "shared/video-sites.js", "video/hls.js", "video/companion.js", "video/bg.js");
 }
 
 const S = globalThis.TwilightSettings;
@@ -85,7 +85,10 @@ async function fetchCss(url) {
 /** localhost, loopback, private and link-local ranges. */
 function isPrivateHost(hostname) {
   const h = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h === "::1") return true;
+  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || h === "::1") return true;
+  if (!h.includes(".") && !h.includes(":")) return true; // single-label intranet name
+  if (h.startsWith("::ffff:")) return true; // IPv4-mapped IPv6
+  if (h === "::" || h === "0.0.0.0") return true;
   if (/^(fc|fd|fe80)/.test(h) && h.includes(":")) return true;
   const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
   if (!m) return false;
@@ -142,8 +145,9 @@ chrome.commands.onCommand.addListener(async (command) => {
 
 /* ======================================================================
  * Site reports — "Signaler ce site": screenshot + diagnostics saved to
- * Downloads/Twilight-rapports/<host>_<date>/ (rapport.md + capture.jpg),
- * to hand over to Claude for site-specific fixes (src/dark/sites.js).
+ * Documents/Twilight/<host>_<date>/ (rapport.md + capture.jpg) through the companion
+ * (the downloads API can only write under Downloads), else Downloads/Twilight-rapports/.
+ * Handed over to Claude for engine or site-specific fixes (src/dark/sites.js).
  * ==================================================================== */
 
 const REPORT_DIR = "Twilight-rapports";
@@ -153,7 +157,7 @@ function stamp(d = new Date()) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
 }
 
-const mdEscape = (v) => String(v == null ? "" : v).replace(/\|/g, "\|").replace(/\n/g, " ");
+const mdEscape = (v) => String(v == null ? "" : v).replace(/\|/g, "\\|").replace(/\n/g, " ");
 
 function table(rows, cols) {
   if (!rows || !rows.length) return "_Aucun._\n";
@@ -183,12 +187,18 @@ function reportMarkdown({ host, url, note, diag, version, date, ua }) {
 - CSS généré : ${d.overrideCssBytes || 0} octets
 - Fenêtre : ${d.viewport || "?"}
 ${d.error ? `- Erreur diagnostic : ${d.error}\n` : ""}${!diag ? "- Diagnostic indisponible (script de contenu absent sur cette page).\n" : ""}
+${s.failedUrls && s.failedUrls.length ? `- Feuilles non récupérées : ${s.failedUrls.join(", ")}
+` : ""}
 ## Zones restées claires
-${table(d.lightAreas, ["selector", "background", "size"])}
-## Texte peu lisible (contraste < 3)
-${table(d.lowContrastText, ["selector", "text", "color", "background", "ratio"])}
+${table(d.lightAreas, ["selector", "background", "size", "source"])}
+## Texte peu lisible (contraste < 3), regroupé par couleurs
+${table(d.lowContrastText, ["count", "color", "background", "ratio", "examples", "selector", "source"])}
+## Champs de formulaire
+${table(d.formFields, ["ok", "type", "color", "background", "ratio", "selector", "source"])}
 ## Icônes invisibles
 ${table(d.darkIcons, ["selector", "fill", "background"])}
+_« source » = dernière règle du site qui s'applique (approximation, sans spécificité)._
+
 ## Pour Claude
 Corriger d'abord le moteur générique (\`src/dark/color.js\`, \`src/dark/rewriter.js\`) si le problème peut toucher d'autres sites ;
 sinon ajouter une entrée \`"${host}"\` dans \`src/dark/sites.js\`.
@@ -219,6 +229,17 @@ async function saveToDownloads(filename, data, mime) {
   return id;
 }
 
+function dataUrlToBase64(dataUrl) {
+  return dataUrl.slice(dataUrl.indexOf(",") + 1);
+}
+
+function textToBase64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
 async function saveReport(tabId, note) {
   const tab = await chrome.tabs.get(tabId);
   const host = S.normalizeHost(tab.url || "") || "page";
@@ -228,7 +249,7 @@ async function saveReport(tabId, note) {
     diag = await chrome.tabs.sendMessage(tabId, { type: "twilight-diagnose" }, { frameId: 0 });
   } catch (e) {}
   const date = stamp();
-  const folder = `${REPORT_DIR}/${host}_${date}`;
+  const name = `${host}_${date}`;
   const md = reportMarkdown({
     host,
     url: tab.url,
@@ -238,14 +259,38 @@ async function saveReport(tabId, note) {
     date: date.replace("_", " ").replace(/-(\d\d)-(\d\d)$/, ":$1:$2"),
     ua: navigator.userAgent,
   });
-  await saveToDownloads(`${folder}/capture.jpg`, shot, "image/jpeg");
-  await saveToDownloads(`${folder}/rapport.md`, md, "text/markdown");
+  let folder = null;
+  let path = null;
+  // Documents/Twilight/ through the companion when it is installed.
+  if (globalThis.TwilightCompanion) {
+    const res = await globalThis.TwilightCompanion.saveReport(name, [
+      { name: "rapport.md", data: textToBase64(md) },
+      { name: "capture.jpg", data: dataUrlToBase64(shot) },
+    ]);
+    if (res && res.path) {
+      path = res.path;
+      folder = `Documents/Twilight/${name}`;
+    }
+  }
+  if (!folder) {
+    folder = `Téléchargements/${REPORT_DIR}/${name}`;
+    await saveToDownloads(`${REPORT_DIR}/${name}/capture.jpg`, shot, "image/jpeg");
+    await saveToDownloads(`${REPORT_DIR}/${name}/rapport.md`, md, "text/markdown");
+  }
 
   const { reports = [] } = await chrome.storage.local.get("reports");
-  reports.unshift({ host, folder, date, note: note || "" });
+  reports.unshift({ host, folder, path, date, note: note || "" });
   await chrome.storage.local.set({ reports: reports.slice(0, 100) });
-  return { folder };
+  return { folder, path };
 }
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (!msg || msg.type !== "twilight-open-reports") return false;
+  // Documents/Twilight when the companion is there, else the Downloads folder.
+  const C = globalThis.TwilightCompanion;
+  (C ? C.openReports() : Promise.resolve(false)).then((ok) => ok || chrome.downloads.showDefaultFolder());
+  return false;
+});
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.type !== "twilight-report") return false;

@@ -33,16 +33,77 @@
    * reference is resolved to its final color and mapped with the role of the variable or
    * property that uses it. */
   const vars = new Map(); // name -> raw value as written by the site
+  const looked = new Set(); // names resolveVar was asked for
   let varsVersion = 0;
   const VAR_ONLY = /^\s*var\(\s*(--[\w-]+)\s*(?:,\s*([^]*))?\)\s*$/;
 
   function registerVar(name, value) {
     const v = (value || "").trim();
-    if (!v || C.isOurs(v)) return;
+    if (!v) return;
     if (vars.get(name) !== v) {
       vars.set(name, v);
-      varsVersion++;
+      // Only a name some var() already looked up can change earlier results: frameworks
+      // (Tailwind --tw-*, CSS-in-JS) redefine many unused names, which must not force a full pass.
+      if (looked.has(name)) varsVersion++;
+      if (v.includes("var(")) noteUsage(v, null, name);
     }
+  }
+
+  /* ---------- Variable usage ----------
+   * Hashed names (YouTube: --t3e41d7b17b187f69) say nothing about the role, and lightness
+   * alone is wrong for a dark site (#0f0f0f background read as text). Record where each
+   * variable is used: `background: var(--x)` makes --x a background. */
+  const usage = new Map(); // var name -> { bg, text, border, svg } counts
+  const usedBy = new Map(); // var name -> Set of vars whose value references it
+  const VAR_REF = /var\(\s*(--[\w-]+)/g;
+  const USAGE_ROLE = { bg: "bg", bgimg: "bg", text: "text", border: "border", svg: "svg" };
+
+  function propUsageRole(prop) {
+    const r = ROLE[prop];
+    if (r) return USAGE_ROLE[r];
+    if (prop.startsWith("background")) return "bg";
+    if (prop.startsWith("border") || prop.startsWith("outline") || prop === "column-rule") return "border";
+    return null;
+  }
+
+  /** role: usage role of the property; from: the variable whose value holds the references. */
+  function noteUsage(value, role, from) {
+    VAR_REF.lastIndex = 0;
+    let m;
+    while ((m = VAR_REF.exec(value))) {
+      const name = m[1];
+      if (from) {
+        let set = usedBy.get(name);
+        if (!set) usedBy.set(name, (set = new Set()));
+        set.add(from);
+      } else if (role) {
+        let u = usage.get(name);
+        if (!u) {
+          usage.set(name, (u = { bg: 0, text: 0, border: 0, svg: 0 }));
+          if (vars.has(name)) varsVersion++; // its definition was mapped without this hint
+        }
+        u[role]++;
+      }
+    }
+  }
+
+  /** Dominant usage role of a variable, following the variables that reference it. */
+  function usageRole(name, depth = 0) {
+    const u = usage.get(name);
+    if (u) {
+      let best = null;
+      for (const k in u) if (u[k] && (!best || u[k] > u[best])) best = k;
+      if (best) return best;
+    }
+    if (depth > 4) return null;
+    const refs = usedBy.get(name);
+    if (refs) {
+      for (const r of refs) {
+        const role = usageRole(r, depth + 1);
+        if (role) return role;
+      }
+    }
+    return null;
   }
 
   /** Follow var() references to a concrete value; null when it cannot be resolved. */
@@ -50,6 +111,7 @@
     const m = VAR_ONLY.exec(value);
     if (!m) return value;
     if (depth > 8) return null;
+    looked.add(m[1]);
     const v = vars.get(m[1]);
     if (v !== undefined) return resolveVar(v, depth + 1);
     return m[2] !== undefined ? resolveVar(m[2], depth + 1) : null;
@@ -62,7 +124,7 @@
       value = resolveVar(value);
       if (!value) return null;
     }
-    if (role === "var") return C.mapVar(prop, value);
+    if (role === "var") return C.mapVar(prop, value, usageRole(prop));
     if (role === "bgimg") return /gradient/i.test(value) ? C.mapValue(value, "bg") : null;
     return C.mapValue(value, role);
   }
@@ -70,10 +132,22 @@
   /** Declarations block ("prop:value;") holding only the rewritten color properties. */
   function processStyle(style) {
     let out = "";
+    let shorthands = null;
     for (let i = 0; i < style.length; i++) {
       const p = style[i];
       const v = style.getPropertyValue(p);
       if (p.startsWith("--")) registerVar(p, v);
+      else if (v) {
+        if (v.includes("var(")) noteUsage(v, propUsageRole(p));
+      } else {
+        // Longhand of a shorthand holding var(): only the shorthand has the text.
+        const sh = p.startsWith("background") ? "background" : p.startsWith("border") ? "border" : p.startsWith("outline") ? "outline" : null;
+        if (sh && !(shorthands || (shorthands = new Set())).has(sh)) {
+          shorthands.add(sh);
+          const sv = style.getPropertyValue(sh) || (sh === "border" ? style.getPropertyValue("border-color") : "");
+          if (sv && sv.includes("var(")) noteUsage(sv, sh === "background" ? "bg" : "border");
+        }
+      }
       const nv = mapDecl(p, v);
       if (nv !== null) out += `${p}:${nv}${style.getPropertyPriority(p) ? " !important" : ""};`;
     }
@@ -164,19 +238,22 @@
     let map = inlineState.get(el);
     const changes = [];
 
-    // Forget originals the site has since replaced (unmapped value) or removed:
-    // restoring them on disable would bring back stale values.
+    // Forget originals the site has since replaced or removed: restoring them on disable
+    // would bring back stale values. What is left in the map is exactly what we wrote.
+    // (Per element and property: comparing with every color the engine ever produced
+    // would skip site colors that happen to be equal, e.g. a #555 input text.)
     if (map) {
-      for (const p of [...map.keys()]) {
-        if (!C.isOurs(st.getPropertyValue(p))) map.delete(p);
+      for (const [p, entry] of [...map]) {
+        if (entry[2] !== st.getPropertyValue(p)) map.delete(p);
       }
     }
 
     for (let i = 0; i < st.length; i++) {
       const p = st[i];
+      if (map && map.has(p)) continue; // our own value
       const v = st.getPropertyValue(p);
-      if (C.isOurs(v)) continue;
       if (p.startsWith("--")) registerVar(p, v);
+      else if (v.includes("var(")) noteUsage(v, propUsageRole(p));
       const nv = mapDecl(p, v);
       if (nv !== null) {
         map = map || new Map();
@@ -216,7 +293,8 @@
         const nv = orig && C.mapValue(a, "svg");
         if (!nv) continue;
         // Only when no stylesheet overrides the attribute.
-        const computed = C.parseColor(getComputedStyle(el)[attr]);
+        const pre = precomputed && precomputed.get(el);
+        const computed = C.parseColor(pre ? pre[attr] : getComputedStyle(el)[attr]);
         if (!computed || computed.r !== orig.r || computed.g !== orig.g || computed.b !== orig.b) continue;
         map = map || new Map();
         remember(map, el, attr);
@@ -226,14 +304,40 @@
 
     if (!changes.length) return;
     inlineState.set(el, map);
-    for (const [p, v, pri] of changes) st.setProperty(p, v, pri);
+    for (const [p, v, pri] of changes) {
+      st.setProperty(p, v, pri);
+      map.get(p)[2] = st.getPropertyValue(p); // as serialized by the browser
+    }
   }
+
+  /** True when the inline value of prop on el was written by Twilight. */
+  function wroteInline(el, prop) {
+    const map = inlineState.get(el);
+    const entry = map && map.get(prop);
+    return !!entry && entry[2] === el.style.getPropertyValue(prop);
+  }
+
+  // Computed fill/stroke read for a whole subtree before any write: reading after each
+  // setProperty would force one style recalc per SVG node.
+  let precomputed = null;
+  const SVG_NS = "http://www.w3.org/2000/svg";
 
   function processInlineTree(root) {
     if (root.nodeType !== 1) return;
-    if (root.matches(INLINE_SELECTOR)) processInline(root);
-    const list = root.querySelectorAll(INLINE_SELECTOR);
-    for (let i = 0; i < list.length; i++) processInline(list[i]);
+    const list = [...root.querySelectorAll(INLINE_SELECTOR)];
+    if (root.matches(INLINE_SELECTOR)) list.unshift(root);
+    precomputed = new Map();
+    for (const el of list) {
+      if (el.namespaceURI === SVG_NS && (el.hasAttribute("fill") || el.hasAttribute("stroke"))) {
+        const cs = getComputedStyle(el);
+        precomputed.set(el, { fill: cs.fill, stroke: cs.stroke });
+      }
+    }
+    try {
+      for (const el of list) processInline(el);
+    } finally {
+      precomputed = null;
+    }
   }
 
   function restoreInline(el) {
@@ -260,6 +364,7 @@
     processInlineTree,
     restoreInline,
     restoreAllInline,
+    wroteInline,
     get varsVersion() {
       return varsVersion;
     },
