@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Twilight",
-  "version": "1.1.0",
-  "description": "Thème sombre aux couleurs de Claude, activable par site, et pipette couleur avec loupe zoomée.",
+  "version": "1.2.0",
+  "description": "Thème sombre aux couleurs de Claude, pipette écran et téléchargeur de vidéos MP4.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -20,18 +20,38 @@
   },
   "background": {
     "service_worker": "src/background.js",
-    "scripts": ["src/shared/settings.js", "src/background.js"]
+    "scripts": [
+      "src/shared/settings.js",
+      "src/vendor/mux.min.js",
+      "src/video/hls.js",
+      "src/video/bg.js",
+      "src/background.js"
+    ]
   },
-  "permissions": ["storage", "tabs", "activeTab", "scripting", "clipboardWrite"],
-  "host_permissions": ["<all_urls>"],
+  "permissions": [
+    "storage",
+    "tabs",
+    "downloads",
+    "webRequest",
+    "offscreen",
+    "declarativeNetRequestWithHostAccess",
+    "clipboardWrite"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
+      "matches": [
+        "<all_urls>"
+      ],
       "js": [
         "src/shared/settings.js",
         "src/dark/color.js",
         "src/dark/rewriter.js",
-        "src/dark/main.js"
+        "src/dark/sites.js",
+        "src/dark/main.js",
+        "src/video/detect.js"
       ],
       "run_at": "document_start",
       "all_frames": true
@@ -39,23 +59,27 @@
   ],
   "commands": {
     "toggle-site": {
-      "suggested_key": { "default": "Alt+Shift+D" },
+      "suggested_key": {
+        "default": "Alt+Shift+D"
+      },
       "description": "Thème sombre : activer / désactiver sur le site courant"
     },
-    "pick-tab": {
-      "suggested_key": { "default": "Alt+Shift+C" },
-      "description": "Pipette dans l'onglet actif (loupe zoomée)"
-    },
     "pick-screen": {
-      "suggested_key": { "default": "Alt+Shift+X" },
-      "description": "Pipette sur tout l'écran"
+      "suggested_key": {
+        "default": "Alt+Shift+X"
+      },
+      "description": "Pipette sur tout l'écran (ouvre le popup, Entrée pour lancer)"
     }
   },
   "browser_specific_settings": {
     "gecko": {
       "id": "twilight@local",
       "strict_min_version": "121.0",
-      "data_collection_permissions": { "required": ["none"] }
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
     }
   }
 }

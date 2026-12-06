@@ -11,6 +11,7 @@
   const C = globalThis.TwilightColor;
   const R = globalThis.TwilightRewriter;
   const host = S.cleanHost(location.hostname);
+  const siteFix = globalThis.TwilightSites ? globalThis.TwilightSites.forHost(host) : null;
 
   const BASE_CSS = `
 html{background-color:#191919 !important;color-scheme:dark !important}
@@ -127,6 +128,7 @@ html{background-color:#191919 !important;color-scheme:dark !important}
       sheetCache = new WeakMap();
       return rebuildSheets(true);
     }
+    if (siteFix && siteFix.css) parts.push(`/* Twilight site fix: ${host} */\n${siteFix.css}`);
     const css = parts.join("\n");
     if (css !== lastCss) {
       lastCss = css;
@@ -214,6 +216,124 @@ html{background-color:#191919 !important;color-scheme:dark !important}
     }
   }
 
+  /* ---------- Diagnostics (for "Signaler ce site" reports) ---------- */
+
+  function contrast(a, b) {
+    const la = C.luminance(a), lb = C.luminance(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  }
+
+  function selectorOf(el) {
+    const parts = [];
+    for (let n = el, depth = 0; n && n.nodeType === 1 && depth < 4; n = n.parentElement, depth++) {
+      let p = n.localName;
+      if (n.id) {
+        parts.unshift(`${p}#${n.id}`);
+        break;
+      }
+      const cls = typeof n.className === "string" ? n.className.trim().split(/\s+/).filter(Boolean).slice(0, 2) : [];
+      if (cls.length) p += "." + cls.join(".");
+      parts.unshift(p);
+    }
+    return parts.join(" > ");
+  }
+
+  function effectiveBg(el) {
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      const c = C.parseColor(getComputedStyle(n).backgroundColor);
+      if (c && c.a > 0.5) return c;
+    }
+    return C.parseColor(getComputedStyle(document.documentElement).backgroundColor) || { r: 255, g: 255, b: 255, a: 1 };
+  }
+
+  const hexOf = (c) => (c ? "#" + [c.r, c.g, c.b].map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase() : "");
+
+  function diagnose() {
+    const report = {
+      url: location.href,
+      title: document.title,
+      themeRunning: running,
+      detectedAsAlreadyDark: nativeDark,
+      siteFix: !!siteFix,
+      viewport: `${innerWidth}x${innerHeight}`,
+      sheets: { total: 0, readable: 0, crossOrigin: 0, fetched: 0, fetchFailed: 0 },
+      overrideCssBytes: lastCss.length,
+      lightAreas: [],
+      lowContrastText: [],
+      darkIcons: [],
+    };
+    for (const sheet of document.styleSheets) {
+      if (isOwn(sheet)) continue;
+      report.sheets.total++;
+      try {
+        sheet.cssRules;
+        report.sheets.readable++;
+      } catch (e) {
+        report.sheets.crossOrigin++;
+      }
+    }
+    for (const v of remoteCss.values()) {
+      if (v && typeof v === "object") report.sheets.fetched++;
+      else if (v === "") report.sheets.fetchFailed++;
+    }
+    if (!document.body) return report;
+
+    const els = document.body.querySelectorAll("*");
+    const limit = Math.min(els.length, 5000);
+    for (let i = 0; i < limit; i++) {
+      const el = els[i];
+      if (el.closest("[data-twilight],[data-twilight-video]")) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width * r.height < 16 || r.bottom < 0 || r.top > innerHeight * 2) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden" || +cs.opacity === 0) continue;
+
+      const bg = C.parseColor(cs.backgroundColor);
+      if (bg && bg.a > 0.8 && C.luminance(bg) > 0.45 && r.width * r.height > 2500 && report.lightAreas.length < 25) {
+        report.lightAreas.push({ selector: selectorOf(el), background: hexOf(bg), size: `${Math.round(r.width)}x${Math.round(r.height)}` });
+      }
+
+      const ownText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 1);
+      if (ownText && report.lowContrastText.length < 30) {
+        const fg = C.parseColor(cs.color);
+        const under = effectiveBg(el);
+        if (fg && fg.a > 0.5) {
+          const ratio = contrast(fg, under);
+          if (ratio < 3) {
+            report.lowContrastText.push({
+              selector: selectorOf(el),
+              text: el.textContent.trim().replace(/\s+/g, " ").slice(0, 50),
+              color: hexOf(fg),
+              background: hexOf(under),
+              ratio: +ratio.toFixed(2),
+            });
+          }
+        }
+      }
+
+      if ((el.localName === "svg" || el.localName === "path" || el.localName === "use") && report.darkIcons.length < 20) {
+        const fill = C.parseColor(cs.fill);
+        const under = effectiveBg(el);
+        if (fill && fill.a > 0.5 && cs.fill !== "none" && contrast(fill, under) < 2) {
+          report.darkIcons.push({ selector: selectorOf(el), fill: hexOf(fill), background: hexOf(under) });
+        }
+      }
+    }
+    return report;
+  }
+
+  if (window === window.top) {
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      if (!msg || msg.type !== "twilight-diagnose") return false;
+      try {
+        sendResponse(diagnose());
+      } catch (e) {
+        sendResponse({ error: String(e) });
+      }
+      return false;
+    });
+  }
+
   /* ---------- Lifecycle ---------- */
 
   function start() {
@@ -265,7 +385,7 @@ html{background-color:#191919 !important;color-scheme:dark !important}
   }
 
   function apply(settings) {
-    const active = settings.enabled && !S.isExcluded(host, settings.excluded);
+    const active = settings.enabled && !S.isExcluded(host, settings.excluded) && !(siteFix && siteFix.off);
     if (active) start();
     else stop();
   }

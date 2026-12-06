@@ -5,18 +5,19 @@
 <h1 align="center">Twilight</h1>
 
 <p align="center">
-  Thème sombre aux couleurs de Claude et pipette couleur avec loupe.<br>
+  Thème sombre aux couleurs de Claude, téléchargeur de vidéos et pipette écran.<br>
   Une seule extension, pour <b>Chrome</b>, <b>Edge</b> et <b>Firefox</b> (Manifest V3).
 </p>
 
 ---
 
-Twilight réunit deux outils **indépendants** dans un seul popup :
+Twilight réunit trois outils **indépendants** dans un seul popup :
 
 | | Outil | Raccourci |
 |---|---|---|
 | 🌙 | **Thème sombre** : recolore les sites, désactivable par site | `Alt+Shift+D` |
-| 💧 | **Pipette** : loupe zoomée, copie le code hexa | `Alt+Shift+C` (onglet) · `Alt+Shift+X` (écran) |
+| 🎬 | **Vidéos** : détecte les vidéos de la page et les télécharge en MP4 | — |
+| 💧 | **Pipette écran** : n'importe quel pixel du PC, copie le hexa | `Alt+Shift+X` |
 
 Palette :
 
@@ -45,17 +46,31 @@ Palette :
 - Liste des sites exclus, ✕ pour réactiver.
 - Badge `OFF` sur l'icône quand le site courant est exclu.
 
-## 💧 Pipette
+**Signaler un site mal rendu** : bouton « Signaler un problème sur ce site » dans le popup. Twilight enregistre
+dans `Téléchargements/Twilight-rapports/<site>_<date>/` une capture (`capture.jpg`) et un diagnostic (`rapport.md` :
+zones restées claires, texte peu lisible, icônes invisibles, feuilles CSS bloquées). Donne ce dossier à Claude :
+il corrige le moteur ou ajoute un correctif dans `src/dark/sites.js`.
 
-- **Onglet** (`Alt+Shift+C`) : capture l'onglet, puis :
-  - **grande loupe zoomée** (240 px) pixel par pixel qui suit la souris ;
-  - **barre d'infos en temps réel** : mode d'échantillonnage (point, moyenne 3×3, 5×5), aperçu, `rgb(…)`, `#HEX`, position, balise HTML sous le curseur ;
-  - clic ou `Entrée` : copie le hexa dans le presse-papier ;
-  - flèches : ajustement au pixel (`Shift` = 10 px), molette : zoom, `Échap` : quitter.
-- **Écran entier** (`Alt+Shift+X`) : pipette système sur **tout le PC**, hors navigateur compris (API EyeDropper, Chrome et Edge). Un clic la lance.
-- Historique des 16 dernières couleurs dans le popup, clic pour recopier.
+## 🎬 Vidéos
 
-> Firefox ne supporte pas l'API EyeDropper : « Écran entier » y bascule sur la pipette onglet.
+- **Détection automatique**, même sans lancer la lecture : balises `<video>`, métadonnées `og:video`, JSON-LD, liens vers des fichiers vidéo, et tout ce qui passe sur le réseau.
+- **Pastille** en bas à droite quand une vidéo est détectée (désactivable dans le popup) : liste, choix de la qualité, téléchargement avec progression.
+- **Cibler** : cliquez sur un lecteur de la page pour récupérer sa vidéo.
+- Formats :
+  - fichiers directs MP4 / WebM / MOV ;
+  - flux **HLS** (`.m3u8`) assemblés en **MP4** : segments MPEG-TS convertis (mux.js), fMP4, chiffrement **AES-128** standard. Quand le son est une piste séparée, il est enregistré à côté (`.m4a`).
+- **Non pris en charge** :
+  - **YouTube** : flux signés et fragmentés (vidéo et son séparés). Utilisez [yt-dlp](https://github.com/yt-dlp/yt-dlp).
+  - **Contenus protégés par DRM** (Netflix, Disney+…) : impossible et non contourné.
+  - **DASH** (`.mpd`).
+
+## 💧 Pipette écran
+
+- Bouton **Choisir à l'écran** du popup : la pipette système s'ouvre directement, sur **tout le PC** (hors navigateur compris). Le hexa est copié dans le presse-papier.
+- `Alt+Shift+X` ouvre le popup, bouton prêt : `Entrée` lance la pipette (le navigateur exige un clic ou une touche).
+- Historique des 16 dernières couleurs, clic pour recopier.
+
+> Pipette système = API EyeDropper : Chrome et Edge uniquement (pas Firefox).
 
 ## Installation (mode développeur)
 
@@ -84,10 +99,11 @@ Le lien **Raccourcis** du popup ouvre directement la bonne page.
 manifest.json
 icons/                  icônes PNG (générées depuis assets/logo.svg)
 assets/logo.svg         logo maître
-src/background.js       badge, raccourcis, proxy CSS, lancement des pipettes
-src/shared/             réglages, helpers presse-papier / historique
-src/dark/               moteur du thème sombre (color, rewriter, main)
-src/picker/picker.js    loupe + barre d'infos + pipette écran (injecté à la demande)
+src/background.js       badge, raccourcis, proxy CSS, rapports de sites
+src/shared/             réglages, presse-papier / historique
+src/dark/               thème sombre (color, rewriter, sites = correctifs par site, main)
+src/video/              vidéos : detect (page), bg (réseau + téléchargements), hls (assemblage MP4), offscreen
+src/vendor/mux.min.js   mux.js 7.1.1 (Apache-2.0), conversion MPEG-TS → MP4
 src/popup/              menu
 scripts/render-icons.ps1  régénère les icônes
 ```
@@ -95,9 +111,9 @@ scripts/render-icons.ps1  régénère les icônes
 ## Limites connues
 
 - Shadow DOM des Web Components non recoloré.
-- Les pages internes (`chrome://`, store, `about:`) ne peuvent pas être modifiées par une extension : la pipette y affiche juste un badge `!` sur l'icône.
-- La pipette onglet travaille sur une capture : le défilement est bloqué pendant la sélection.
-- La pipette écran utilise la loupe native du navigateur, sans barre d'infos.
+- Les pages internes (`chrome://`, store, `about:`) ne peuvent pas être modifiées par une extension : rien n'y est appliqué.
+- La pipette écran utilise la loupe native du navigateur.
+- Sur certaines configurations, le navigateur ferme le popup quand la pipette s'ouvre : relancer depuis le raccourci.
 
 ## Licence
 

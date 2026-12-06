@@ -1,7 +1,8 @@
 /* Twilight — background (service worker on Chrome/Edge, event page on Firefox).
- * Dark theme: badge, shortcut, cross-origin CSS proxy. Color picker: on-demand injection. */
+ * Dark theme: badge, shortcut, cross-origin CSS proxy. Picker shortcut. Video downloader: src/video/bg.js. */
 if (typeof importScripts === "function" && typeof TwilightSettings === "undefined") {
-  importScripts("shared/settings.js");
+  // Chrome service worker. Firefox loads the same files through manifest background.scripts.
+  importScripts("shared/settings.js", "video/hls.js", "video/bg.js");
 }
 
 const S = globalThis.TwilightSettings;
@@ -124,68 +125,132 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 /* ======================================================================
- * Color picker — injected on demand into the active tab.
+ * Color picker — the system eyedropper runs in the popup (it needs a user
+ * activation there). The shortcut opens the popup with the button focused.
  * ==================================================================== */
 
-const PICKER_SCRIPT = "src/picker/picker.js";
-
-async function getActiveTab() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  return tab;
-}
-
-async function injectPicker(tabId) {
-  await chrome.scripting.executeScript({ target: { tabId }, files: [PICKER_SCRIPT] });
-}
-
-/** Picker cannot run on this tab (browser internal page, store): flash a "!" badge, no window. */
-async function signalUnsupported(tab) {
-  if (!tab || tab.id === undefined) return;
+chrome.commands.onCommand.addListener(async (command) => {
+  if (command !== "pick-screen") return;
   try {
-    await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: "#D97757" });
-    await chrome.action.setBadgeText({ tabId: tab.id, text: "!" });
-    setTimeout(async () => {
-      try {
-        await updateBadge(await chrome.tabs.get(tab.id), await S.getSettings());
-      } catch (e) {}
-    }, 2000);
-  } catch (e) {}
-}
-
-async function startTabPicker(tab) {
-  tab = tab || (await getActiveTab());
-  if (!tab) return;
-  let dataUrl;
-  try {
-    dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-    await injectPicker(tab.id);
-    await chrome.tabs.sendMessage(tab.id, { type: "tp-start", mode: "tab", dataUrl });
+    // No await before openPopup: Firefox only allows it inside the user-action handler.
+    chrome.storage.session.set({ pickShortcut: Date.now() });
+    await chrome.action.openPopup();
   } catch (e) {
-    // Browser internal page or store: scripts are not allowed there.
-    await signalUnsupported(tab);
+    /* openPopup unavailable (old browser): the user can click the toolbar icon */
   }
-}
-
-async function startScreenPicker(tab) {
-  tab = tab || (await getActiveTab());
-  try {
-    await injectPicker(tab.id);
-    await chrome.tabs.sendMessage(tab.id, { type: "tp-start", mode: "screen" });
-  } catch (e) {
-    await signalUnsupported(tab);
-  }
-}
-
-chrome.commands.onCommand.addListener((command, tab) => {
-  if (command === "pick-tab") startTabPicker(tab);
-  else if (command === "pick-screen") startScreenPicker(tab);
 });
 
+/* ======================================================================
+ * Site reports — "Signaler ce site": screenshot + diagnostics saved to
+ * Downloads/Twilight-rapports/<host>_<date>/ (rapport.md + capture.jpg),
+ * to hand over to Claude for site-specific fixes (src/dark/sites.js).
+ * ==================================================================== */
+
+const REPORT_DIR = "Twilight-rapports";
+
+function stamp(d = new Date()) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
+}
+
+const mdEscape = (v) => String(v == null ? "" : v).replace(/\|/g, "\|").replace(/\n/g, " ");
+
+function table(rows, cols) {
+  if (!rows || !rows.length) return "_Aucun._\n";
+  let out = `| ${cols.join(" | ")} |\n| ${cols.map(() => "---").join(" | ")} |\n`;
+  for (const r of rows) out += `| ${cols.map((c) => mdEscape(r[c])).join(" | ")} |\n`;
+  return out;
+}
+
+function reportMarkdown({ host, url, note, diag, version, date, ua }) {
+  const d = diag || {};
+  const s = d.sheets || {};
+  return `# Rapport Twilight — ${host}
+
+- **URL** : ${url}
+- **Date** : ${date}
+- **Version** : Twilight ${version}
+- **Navigateur** : ${ua}
+- **Note** : ${note ? note.replace(/\n/g, " ") : "_(aucune)_"}
+
+![capture](capture.jpg)
+
+## État du thème
+- Thème appliqué : ${d.themeRunning ? "oui" : "non"}
+- Site détecté comme déjà sombre : ${d.detectedAsAlreadyDark ? "oui" : "non"}
+- Correctif spécifique existant : ${d.siteFix ? "oui" : "non"}
+- Feuilles CSS : ${s.total || 0} (lisibles ${s.readable || 0}, cross-origin ${s.crossOrigin || 0}, récupérées ${s.fetched || 0}, échecs ${s.fetchFailed || 0})
+- CSS généré : ${d.overrideCssBytes || 0} octets
+- Fenêtre : ${d.viewport || "?"}
+${d.error ? `- Erreur diagnostic : ${d.error}\n` : ""}${!diag ? "- Diagnostic indisponible (script de contenu absent sur cette page).\n" : ""}
+## Zones restées claires
+${table(d.lightAreas, ["selector", "background", "size"])}
+## Texte peu lisible (contraste < 3)
+${table(d.lowContrastText, ["selector", "text", "color", "background", "ratio"])}
+## Icônes invisibles
+${table(d.darkIcons, ["selector", "fill", "background"])}
+## Pour Claude
+Corriger d'abord le moteur générique (\`src/dark/color.js\`, \`src/dark/rewriter.js\`) si le problème peut toucher d'autres sites ;
+sinon ajouter une entrée \`"${host}"\` dans \`src/dark/sites.js\`.
+
+<details><summary>Diagnostic brut (JSON)</summary>
+
+\`\`\`json
+${JSON.stringify(diag, null, 2)}
+\`\`\`
+</details>
+`;
+}
+
+/** Save text or a data URL into Downloads. Chrome SW: data URLs. Firefox: blob URLs. */
+async function saveToDownloads(filename, data, mime) {
+  let url;
+  const canBlob = typeof document !== "undefined" && typeof URL.createObjectURL === "function";
+  if (data.startsWith("data:")) {
+    if (canBlob) url = URL.createObjectURL(await (await fetch(data)).blob());
+    else url = data;
+  } else if (canBlob) {
+    url = URL.createObjectURL(new Blob([data], { type: mime }));
+  } else {
+    url = `data:${mime};charset=utf-8,${encodeURIComponent(data)}`;
+  }
+  const id = await chrome.downloads.download({ url, filename, conflictAction: "uniquify", saveAs: false });
+  if (url.startsWith("blob:")) setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return id;
+}
+
+async function saveReport(tabId, note) {
+  const tab = await chrome.tabs.get(tabId);
+  const host = S.normalizeHost(tab.url || "") || "page";
+  const shot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 75 });
+  let diag = null;
+  try {
+    diag = await chrome.tabs.sendMessage(tabId, { type: "twilight-diagnose" }, { frameId: 0 });
+  } catch (e) {}
+  const date = stamp();
+  const folder = `${REPORT_DIR}/${host}_${date}`;
+  const md = reportMarkdown({
+    host,
+    url: tab.url,
+    note,
+    diag,
+    version: chrome.runtime.getManifest().version,
+    date: date.replace("_", " ").replace(/-(\d\d)-(\d\d)$/, ":$1:$2"),
+    ua: navigator.userAgent,
+  });
+  await saveToDownloads(`${folder}/capture.jpg`, shot, "image/jpeg");
+  await saveToDownloads(`${folder}/rapport.md`, md, "text/markdown");
+
+  const { reports = [] } = await chrome.storage.local.get("reports");
+  reports.unshift({ host, folder, date, note: note || "" });
+  await chrome.storage.local.set({ reports: reports.slice(0, 100) });
+  return { folder };
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (!msg) return false;
-  if (msg.type === "tp-pick-tab") startTabPicker(sender.tab);
-  else if (msg.type === "tp-pick-screen") startScreenPicker(sender.tab);
-  else return false;
-  sendResponse({ ok: true });
-  return false;
+  if (!msg || msg.type !== "twilight-report") return false;
+  saveReport(msg.tabId, msg.note)
+    .then((r) => sendResponse({ ok: true, ...r }))
+    .catch((e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
+  return true;
 });
