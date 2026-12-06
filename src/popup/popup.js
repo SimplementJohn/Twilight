@@ -133,9 +133,19 @@
     const btn = $("r-save");
     btn.disabled = true;
     $("r-status").textContent = "Capture et diagnostic…";
-    const res = await chrome.runtime.sendMessage({ type: "twilight-report", tabId: tab.id, note: $("r-note").value.trim() });
+    let res;
+    try {
+      res = await chrome.runtime.sendMessage({ type: "twilight-report", tabId: tab.id, note: $("r-note").value.trim() });
+    } catch (e) {
+      res = { ok: false, error: String(e.message || e) };
+    }
     btn.disabled = false;
-    if (res && res.ok) {
+    if (!res) {
+      // Unpacked extensions serve popup files fresh but keep the old background until reloaded.
+      $("r-status").textContent = "Le service de l'extension n'a pas répondu : rechargez Twilight (page Extensions, bouton ↻).";
+      return;
+    }
+    if (res.ok) {
       $("r-note").value = "";
       $("r-status").textContent = `Enregistré dans Téléchargements/${res.folder}`;
       toast("Rapport enregistré");

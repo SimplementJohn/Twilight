@@ -200,7 +200,10 @@ html{background-color:#191919 !important;color-scheme:dark !important}
         return c && c.a > 0.5 ? c : null;
       };
       const c = pick(document.body) || pick(document.documentElement) || { r: 255, g: 255, b: 255, a: 1 };
-      result = C.luminance(c) < 0.15;
+      // A real dark theme has a dark background AND light text; a dark html background
+      // behind light content cards (or a loading splash) must not switch Twilight off.
+      const text = C.parseColor(getComputedStyle(document.body || document.documentElement).color);
+      result = C.luminance(c) < 0.15 && !!text && C.luminance(text) > 0.35;
     } finally {
       own.forEach((s) => s.sheet && (s.sheet.disabled = false));
       if (!result) roots.forEach((el) => R.processInline(el));
