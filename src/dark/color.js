@@ -192,11 +192,16 @@
 
   const OURS = new Set();
 
+  /** Remember a value this engine produced, so it is never mapped a second time. */
+  function mark(out) {
+    OURS.add(String(out).replace(/\s/g, "").toLowerCase());
+    if (OURS.size > 50000) OURS.clear();
+    return out;
+  }
+
   function format(c) {
     const r = Math.round(c.r), gg = Math.round(c.g), b = Math.round(c.b);
-    const out = c.a >= 1 ? `rgb(${r}, ${gg}, ${b})` : `rgba(${r}, ${gg}, ${b}, ${+c.a.toFixed(3)})`;
-    OURS.add(out.replace(/\s/g, ""));
-    return out;
+    return mark(c.a >= 1 ? `rgb(${r}, ${gg}, ${b})` : `rgba(${r}, ${gg}, ${b}, ${+c.a.toFixed(3)})`);
   }
 
   /** True if the value is one this engine produced (prevents double mapping). */
@@ -227,7 +232,7 @@
         changed = true;
         return format(mapColor(c, role));
       });
-      if (changed) result = out;
+      if (changed) result = mark(out);
     }
     if (memo.size > 20000) memo.clear();
     memo.set(key, result);
@@ -255,13 +260,13 @@
       const c = { r: +m[1], g: +m[3], b: +m[4], a: 1 };
       if (c.r > 255 || c.g > 255 || c.b > 255) return null;
       const o = mapColor(c, varRole(name, c));
-      return [o.r, o.g, o.b].map(Math.round).join(m[2]);
+      return mark([o.r, o.g, o.b].map(Math.round).join(m[2]));
     }
     if ((m = HSL_TRIPLET.exec(v))) {
       const c = hslToRgb(+m[1], +m[3] / 100, +m[4] / 100);
       c.a = 1;
       const o = rgbToHsl(mapColor(c, varRole(name, c)));
-      return `${Math.round(o.h)}${m[2] || ""} ${Math.round(o.s * 1000) / 10}% ${Math.round(o.l * 1000) / 10}%`;
+      return mark(`${Math.round(o.h)}${m[2] || ""} ${Math.round(o.s * 1000) / 10}% ${Math.round(o.l * 1000) / 10}%`);
     }
     const c = parseColor(v);
     if (!c) return null;

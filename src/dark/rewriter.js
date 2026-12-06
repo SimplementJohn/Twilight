@@ -87,18 +87,26 @@
         const inner = processRules(rule.cssRules, onImport);
         return inner ? `@supports ${rule.conditionText}{${inner}}` : "";
       }
-      case 0: { // newer rule kinds
+      case 5: // @font-face
+      case 6: // @page
+      case 7: // @keyframes
+      case 8: // keyframe
+        return "";
+      default: {
+        // Newer rule kinds (@layer, @container, @scope, @starting-style, nested declarations)
+        // report type 0 or a browser-specific value: detect them by shape.
         if (rule.style && !("selectorText" in rule) && !rule.cssRules) return processStyle(rule.style); // nested declarations
         if (!rule.cssRules) return "";
         const inner = processRules(rule.cssRules, onImport);
         if (!inner) return "";
-        if ("name" in rule && !("conditionText" in rule)) return inner; // @layer block: flatten
+        if ("name" in rule && !("conditionText" in rule) && !("containerName" in rule)) return inner; // @layer block: flatten
+        if ("containerName" in rule && "conditionText" in rule) {
+          return `@container ${rule.containerName ? rule.containerName + " " : ""}${rule.conditionText}{${inner}}`;
+        }
         const text = rule.cssText;
         const header = text.slice(0, text.indexOf("{"));
         return header.startsWith("@") ? `${header}{${inner}}` : "";
       }
-      default:
-        return "";
     }
   }
 
@@ -122,6 +130,14 @@
     let map = inlineState.get(el);
     const changes = [];
 
+    // Forget originals the site has since replaced (unmapped value) or removed:
+    // restoring them on disable would bring back stale values.
+    if (map) {
+      for (const p of [...map.keys()]) {
+        if (!C.isOurs(st.getPropertyValue(p))) map.delete(p);
+      }
+    }
+
     for (let i = 0; i < st.length; i++) {
       const p = st[i];
       const v = st.getPropertyValue(p);
@@ -129,8 +145,9 @@
       const nv = mapDecl(p, v);
       if (nv !== null) {
         map = map || new Map();
-        map.set(p, [v, st.getPropertyPriority(p)]); // site value (new or updated)
-        changes.push([p, nv, "important"]);
+        const pri = st.getPropertyPriority(p);
+        map.set(p, [v, pri]); // site value (new or updated)
+        changes.push([p, nv, pri]); // keep the site's priority: same cascade outcome
       }
     }
 
@@ -140,7 +157,7 @@
       if (nv) {
         map = map || new Map();
         remember(map, el, "background-color");
-        changes.push(["background-color", nv, "important"]);
+        changes.push(["background-color", nv, ""]);
       }
     }
 
@@ -151,7 +168,7 @@
         if (nv) {
           map = map || new Map();
           remember(map, el, "color");
-          changes.push(["color", nv, "important"]);
+          changes.push(["color", nv, ""]);
         }
       }
     }
@@ -200,5 +217,13 @@
     for (let i = 0; i < list.length; i++) restoreInline(list[i]);
   }
 
-  g.TwilightRewriter = { processRules, processStyle, wrapMedia, processInline, processInlineTree, restoreAllInline };
+  g.TwilightRewriter = {
+    processRules,
+    processStyle,
+    wrapMedia,
+    processInline,
+    processInlineTree,
+    restoreInline,
+    restoreAllInline,
+  };
 })(globalThis);

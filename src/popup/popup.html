@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Twilight</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <img class="logo" src="../../icons/icon-32.png" alt="">
+      <span>Twilight</span>
+    </div>
+  </header>
+
+  <!-- ============ Thème sombre ============ -->
+  <section class="section" id="dark">
+    <div class="section-head">
+      <span class="label">Thème sombre</span>
+      <label class="switch" title="Activer / désactiver partout">
+        <input type="checkbox" id="global">
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <div class="dark-body">
+      <div class="card">
+        <div class="row">
+          <div class="site">
+            <span class="host" id="host">—</span>
+            <span class="note" id="note"></span>
+          </div>
+          <label class="switch" title="Actif sur ce site">
+            <input type="checkbox" id="site">
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="card" id="perm-card" hidden>
+        <p class="note">Twilight a besoin de l'accès aux sites pour fonctionner.</p>
+        <button id="grant" class="btn btn-center">Autoriser l'accès aux sites</button>
+      </div>
+
+      <details class="card excluded">
+        <summary>Sites désactivés <span class="count" id="count">0</span></summary>
+        <ul id="list" class="list"></ul>
+        <p id="empty" class="empty">Aucun site exclu.</p>
+      </details>
+    </div>
+  </section>
+
+  <!-- ============ Pipette ============ -->
+  <section class="section" id="picker">
+    <div class="section-head">
+      <span class="label">Pipette</span>
+    </div>
+
+    <div class="grid2">
+      <button id="pick-tab" class="tile">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span>Onglet</span>
+        <kbd id="k-tab"></kbd>
+      </button>
+      <button id="pick-screen" class="tile">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 20h8M12 16v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span>Écran entier</span>
+        <kbd id="k-screen"></kbd>
+      </button>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <span class="label">Historique</span>
+        <span class="note" id="copied"></span>
+      </div>
+      <div id="swatches" class="swatches"></div>
+      <p id="history-empty" class="empty">Aucune couleur pour l'instant.</p>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <span id="k-dark"></span>
+    <button id="shortcuts" class="link">Raccourcis</button>
+  </footer>
+  <p id="ff-hint" class="note center" hidden>about:addons → ⚙ → Gérer les raccourcis des extensions</p>
+
+  <script src="../shared/settings.js"></script>
+  <script src="../shared/common.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

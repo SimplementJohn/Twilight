@@ -219,7 +219,14 @@
     lc.width = lc.height = Math.round(LOUPE * dpr);
     const lctx = lc.getContext("2d");
 
-    const state = { x: innerWidth / 2, y: innerHeight / 2, cells: 15, sample: 1, color: [0, 0, 0], over: false };
+    const state = { x: innerWidth / 2, y: innerHeight / 2, cells: 15, sample: 1, over: false };
+
+    // Freeze scrolling: samples come from the capture, the page must stay where it was captured.
+    // (overflow:hidden would drop the scrollbar and shift the layout, so pin the position instead.)
+    const lockX = scrollX, lockY = scrollY;
+    const onScroll = () => {
+      if (scrollX !== lockX || scrollY !== lockY) scrollTo(lockX, lockY);
+    };
 
     function readColor(px, py) {
       const n = state.sample, h = (n - 1) / 2;
@@ -263,12 +270,18 @@
         cs + lctx.lineWidth * 3, cs + lctx.lineWidth * 3);
     }
 
+    function pixel() {
+      return [
+        Math.min(src.width - 1, Math.max(0, Math.floor(state.x * scale))),
+        Math.min(src.height - 1, Math.max(0, Math.floor(state.y * scale))),
+      ];
+    }
+
     let raf = 0;
     function render() {
       raf = 0;
-      const px = Math.min(src.width - 1, Math.max(0, Math.floor(state.x * scale)));
-      const py = Math.min(src.height - 1, Math.max(0, Math.floor(state.y * scale)));
-      const [r, g, b] = (state.color = readColor(px, py));
+      const [px, py] = pixel();
+      const [r, g, b] = readColor(px, py);
       const hex = toHex(r, g, b);
       $(".sw").style.background = hex;
       $(".rgb").textContent = `rgb(${r}, ${g}, ${b})`;
@@ -294,7 +307,7 @@
       if (e.composedPath().includes(bar)) return;
       e.preventDefault();
       e.stopPropagation();
-      const hex = toHex(...state.color);
+      const hex = toHex(...readColor(...pixel())); // fresh sample, not the last rendered frame
       end();
       finish(hex);
     };
@@ -313,6 +326,12 @@
         case "ArrowRight": state.x += step; break;
         case "ArrowUp": state.y -= step; break;
         case "ArrowDown": state.y += step; break;
+        case " ":
+        case "PageUp":
+        case "PageDown":
+        case "Home":
+        case "End":
+          break; // the page must not scroll under the frozen capture
         default: return;
       }
       e.preventDefault();
@@ -332,12 +351,14 @@
     overlay.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
 
     session = {
       cleanup() {
         cancelAnimationFrame(raf);
         window.removeEventListener("keydown", onKey, true);
         window.removeEventListener("resize", onResize);
+        window.removeEventListener("scroll", onScroll, true);
         host.remove();
       },
     };

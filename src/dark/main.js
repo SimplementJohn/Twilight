@@ -23,6 +23,10 @@ html{background-color:#191919 !important;color-scheme:dark !important}
 *{scrollbar-color:#303030 #191919}
 `;
 
+  /* Pre-paint: dark background immediately, before settings arrive, to avoid a white flash. */
+  const prePaint = makeStyle("html{background-color:#191919 !important}", "pre");
+  document.documentElement.appendChild(prePaint);
+
   let running = false;
   let nativeDark = false;
   let baseStyle = null;
@@ -73,6 +77,7 @@ html{background-color:#191919 !important;color-scheme:dark !important}
         });
         remoteCss.set(url, { css, imports });
         imports.forEach((u) => fetchRemote(u, depth + 1));
+        sheetCache = new WeakMap(); // sheets that @import this URL cached "" for it
         schedule();
       })
       .catch(() => remoteCss.set(url, ""));
@@ -173,8 +178,11 @@ html{background-color:#191919 !important;color-scheme:dark !important}
   /* ---------- Already-dark detection ---------- */
 
   function siteIsDark() {
-    const own = [baseStyle, mainStyle].filter(Boolean);
+    // Read the page's own colors: switch off our sheets and undo our inline rewrites on <html>/<body>.
+    const own = [prePaint, baseStyle, mainStyle].filter(Boolean);
     own.forEach((s) => s.sheet && (s.sheet.disabled = true));
+    const roots = [document.documentElement, document.body].filter(Boolean);
+    roots.forEach((el) => R.restoreInline(el));
     let result = false;
     try {
       const pick = (el) => {
@@ -186,6 +194,7 @@ html{background-color:#191919 !important;color-scheme:dark !important}
       result = C.luminance(c) < 0.15;
     } finally {
       own.forEach((s) => s.sheet && (s.sheet.disabled = false));
+      if (!result) roots.forEach((el) => R.processInline(el));
     }
     return result;
   }
@@ -254,14 +263,12 @@ html{background-color:#191919 !important;color-scheme:dark !important}
     else stop();
   }
 
-  /* Pre-paint: dark background immediately, before settings arrive, to avoid a white flash. */
-  const prePaint = makeStyle("html{background-color:#191919 !important}", "pre");
-  document.documentElement.appendChild(prePaint);
-
   S.getSettings()
-    .then(apply)
-    .catch(() => {})
-    .finally(() => prePaint.remove());
+    .then((settings) => {
+      prePaint.remove(); // before apply(): the already-dark check must not see it
+      apply(settings);
+    })
+    .catch(() => prePaint.remove());
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "sync" && (changes.enabled || changes.excluded)) S.getSettings().then(apply);
