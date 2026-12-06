@@ -1,0 +1,29 @@
+{
+  "built": "2026-12-06T22:24:04.850Z",
+  "lists": {
+    "ab_easylist": {
+      "name": "EasyList",
+      "version": "202612062205",
+      "rules": 3821,
+      "regex": 18,
+      "domains": 49696,
+      "filters": 81178
+    },
+    "ab_listefr": {
+      "name": "Liste FR",
+      "version": "202612062212",
+      "rules": 3629,
+      "regex": 2,
+      "domains": 6580,
+      "filters": 14466
+    },
+    "ab_easyprivacy": {
+      "name": "EasyPrivacy",
+      "version": "202612062205",
+      "rules": 9379,
+      "regex": 7,
+      "domains": 47728,
+      "filters": 56980
+    }
+  }
+}

@@ -2,30 +2,75 @@
  * Dark theme: badge, shortcut, cross-origin CSS proxy. Picker shortcut. Video downloader: src/video/bg.js. */
 if (typeof importScripts === "function" && typeof TwilightSettings === "undefined") {
   // Chrome service worker. Firefox loads the same files through manifest background.scripts.
-  importScripts("shared/settings.js", "shared/video-sites.js", "video/hls.js", "video/companion.js", "video/bg.js");
+  importScripts(
+    "shared/settings.js",
+    "shared/video-sites.js",
+    "video/hls.js",
+    "video/companion.js",
+    "video/bg.js",
+    "adblock/bg.js",
+    "trackers/psl.js",
+    "trackers/bg.js",
+    "linkclean/params.js",
+    "linkclean/clean.js",
+    "linkclean/bg.js",
+    "cookies/bg.js"
+  );
 }
 
 const S = globalThis.TwilightSettings;
 
 /* ---------- Badge ---------- */
 
+/** Ads + trackers blocked on the tab; "OFF" only when the theme is off there and nothing was blocked. */
+function blockedOn(tabId) {
+  let n = 0;
+  try {
+    if (globalThis.TwilightAdblock) n += globalThis.TwilightAdblock.getCount(tabId) || 0;
+    if (globalThis.TwilightTrackers) n += globalThis.TwilightTrackers.blockedCount(tabId) || 0;
+  } catch (e) {}
+  return n;
+}
+
 async function updateBadge(tab, settings) {
   if (!tab || tab.id === undefined || tab.id < 0) return;
   const host = S.normalizeHost(tab.url || "");
+  const n = blockedOn(tab.id);
   let text = "";
-  if (host && (!settings.enabled || S.isExcluded(host, settings.excluded))) text = "OFF";
+  let count = false;
+  if (n > 0) {
+    text = n > 999 ? "999+" : String(n);
+    count = true;
+  } else if (host && (!settings.enabled || S.isExcluded(host, settings.excluded))) text = "OFF";
   try {
     await chrome.action.setBadgeText({ tabId: tab.id, text });
     if (text) {
-      await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: "#303030" });
+      await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: count ? "#D97757" : "#303030" });
       if (chrome.action.setBadgeTextColor) {
-        await chrome.action.setBadgeTextColor({ tabId: tab.id, color: "#EFEFEF" });
+        await chrome.action.setBadgeTextColor({ tabId: tab.id, color: count ? "#191919" : "#EFEFEF" });
       }
     }
   } catch (e) {
     /* tab closed meanwhile */
   }
 }
+
+/* Count changes (already throttled 250 ms by the modules): one badge refresh per tab per 500 ms. */
+const badgeTimers = new Map();
+function scheduleBadge(tabId) {
+  if (tabId == null || tabId < 0 || badgeTimers.has(tabId)) return;
+  badgeTimers.set(
+    tabId,
+    setTimeout(async () => {
+      badgeTimers.delete(tabId);
+      try {
+        updateBadge(await chrome.tabs.get(tabId), await S.getSettings());
+      } catch (e) {}
+    }, 500)
+  );
+}
+if (globalThis.TwilightAdblock) globalThis.TwilightAdblock.onCount((tabId) => scheduleBadge(tabId));
+if (globalThis.TwilightTrackers) globalThis.TwilightTrackers.onCount((tabId) => scheduleBadge(tabId));
 
 async function updateAllBadges() {
   const settings = await S.getSettings();

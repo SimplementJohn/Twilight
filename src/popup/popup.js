@@ -1,4 +1,4 @@
-/* Twilight — popup: three tabs (dark theme, videos, picker), fixed height, no scrolling. */
+/* Twilight — popup: seven tabs (theme, ads, trackers, cookies, links, videos, picker), fixed height, no scrolling. */
 (async function () {
   "use strict";
   const S = globalThis.TwilightSettings;
@@ -27,7 +27,7 @@
 
   /* ---------- Tabs ---------- */
 
-  const TABS = ["dark", "videos", "picker"];
+  const TABS = ["dark", "ads", "trackers", "cookies", "links", "videos", "picker"];
   let current = null;
   const tabHooks = {};
 
@@ -51,10 +51,21 @@
     if (tabHooks[name]) tabHooks[name]();
   }
 
+  const TOOL_ICONS = {
+    ads: globalThis.TwilightAdblockIcons && TwilightAdblockIcons.tab,
+    trackers: globalThis.TwilightTrackerIcons && TwilightTrackerIcons.tab,
+    cookies: globalThis.TwilightCookieIcons && TwilightCookieIcons.on,
+    links: globalThis.TwilightLinkIcons && TwilightLinkIcons.tab,
+  };
+  for (const el of document.querySelectorAll("[data-icon]")) {
+    const str = TOOL_ICONS[el.dataset.icon];
+    if (str) el.append(svg(str));
+  }
+
   for (const t of TABS) $(`tab-${t}`).addEventListener("click", () => showTab(t));
   document.querySelector(".tabs").addEventListener("keydown", (e) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    const i = (TABS.indexOf(current) + (e.key === "ArrowRight" ? 1 : 2)) % 3;
+    const i = (TABS.indexOf(current) + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length;
     showTab(TABS[i]);
     $(`tab-${TABS[i]}`).focus();
   });
@@ -74,7 +85,7 @@
   }
   function toggleFold(id) {
     const open = !$(id).classList.contains("open");
-    for (const f of ["excluded", "report"]) setFold(f, f === id && open);
+    for (const f of document.querySelectorAll(".fold")) setFold(f.id, f.id === id && open);
     return open;
   }
 
@@ -139,52 +150,181 @@
     const globe = $("globe");
     const url = host && tab.favIconUrl && /^(https?:|data:)/.test(tab.favIconUrl) ? tab.favIconUrl : null;
     // SVG elements have no .hidden property: use the attribute.
-    img.hidden = !url;
-    globe.toggleAttribute("hidden", !!url);
-    if (url) {
-      img.src = url;
-      img.onerror = () => {
-        img.hidden = true;
-        globe.removeAttribute("hidden");
+    for (const row of document.querySelectorAll(".site-row")) {
+      const im = row.querySelector(".favicon img");
+      const gl = row.querySelector(".favicon svg");
+      im.hidden = !url;
+      gl.toggleAttribute("hidden", !!url);
+      if (!url) continue;
+      im.src = url;
+      im.onerror = () => {
+        im.hidden = true;
+        gl.removeAttribute("hidden");
       };
-      siteGlow(url);
     }
+    if (url) siteGlow(url);
   }
 
   /**
-   * Soft glow behind the site row in the favicon's main color (like the accent glow of the
-   * theme card). The icon is fetched (host permission: no canvas tainting) and averaged over
-   * its saturated pixels; grey / white / black icons give no glow.
+   * Soft fade behind the site row in the favicon's colours (like the orange glow of the theme
+   * card). The icon is fetched (host permission: no canvas tainting) and its opaque pixels are
+   * sorted into hue buckets: the heaviest bucket gives the main colour, a clearly different
+   * second bucket (if any) a fainter tint on the right. Colours are normalised so they glow on
+   * #1F1F1F without turning muddy or neon; a grey / black / white icon gives a neutral glow.
+   * Result cached per host in storage.session so the fade is there as soon as the popup opens.
    */
-  async function siteGlow(url) {
-    try {
-      const blob = await (await fetch(url)).blob();
-      const bmp = await createImageBitmap(blob, { resizeWidth: 24, resizeHeight: 24, resizeQuality: "medium" });
-      const canvas = new OffscreenCanvas(24, 24);
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      ctx.drawImage(bmp, 0, 0, 24, 24);
-      const px = ctx.getImageData(0, 0, 24, 24).data;
-      let r = 0, g = 0, b = 0, w = 0;
-      for (let i = 0; i < px.length; i += 4) {
-        const a = px[i + 3] / 255;
-        if (a < 0.5) continue;
-        const R = px[i], G = px[i + 1], B = px[i + 2];
-        const max = Math.max(R, G, B), min = Math.min(R, G, B);
-        const sat = max ? (max - min) / max : 0;
-        if (sat < 0.25 || max < 50) continue; // greys, white, black
-        const weight = sat * sat * a;
-        r += R * weight;
-        g += G * weight;
-        b += B * weight;
-        w += weight;
-      }
-      if (w < 2) return; // not enough color: keep the neutral row
-      const c = [r / w, g / w, b / w].map(Math.round).join(", ");
-      const row = $("site-row");
-      row.style.setProperty("--site-rgb", c);
+  const GLOW_VER = 2;
+
+  function applyGlow(g) {
+    for (const row of document.querySelectorAll(".site-row")) {
+      row.style.setProperty("--site-rgb", g.a);
+      if (g.b) row.style.setProperty("--site-rgb-2", g.b);
+      row.classList.toggle("glow-2", !!g.b);
+      row.classList.toggle("glow-grey", !!g.grey);
       row.classList.add("glow");
+    }
+  }
+
+  const ICON_S = 32;
+
+  function drawPixels(src) {
+    const canvas = new OffscreenCanvas(ICON_S, ICON_S);
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(src, 0, 0, ICON_S, ICON_S);
+    return ctx.getImageData(0, 0, ICON_S, ICON_S).data; // throws if the canvas is tainted
+  }
+
+  // Firefox cannot draw an SVG without intrinsic size (viewBox only): give the root one.
+  async function sizedSvg(blob) {
+    const text = await blob.text();
+    const fixed = text.replace(/<svg\b([^>]*?)(\/?)>/i, (m, attrs, close) => {
+      const clean = attrs.replace(/\s(?:width|height)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+      return `<svg${clean} width="${ICON_S}" height="${ICON_S}"${close}>`;
+    });
+    return new Blob([fixed], { type: "image/svg+xml" });
+  }
+
+  async function iconPixels(url) {
+    let blob = await (await fetch(url)).blob();
+    let src;
+    try {
+      src = await createImageBitmap(blob);
     } catch (e) {
-      /* no icon or unreadable: no glow */
+      // SVG favicons: createImageBitmap refuses them, an <img> on a blob: URL does not
+      // (same origin, so the canvas stays readable).
+      if (/svg/i.test(blob.type) || /^\s*(<\?xml|<svg)/i.test(await blob.slice(0, 256).text())) {
+        blob = await sizedSvg(blob);
+      }
+      const objUrl = URL.createObjectURL(blob);
+      try {
+        src = new Image(ICON_S, ICON_S);
+        src.src = objUrl;
+        await src.decode();
+      } finally {
+        URL.revokeObjectURL(objUrl);
+      }
+    }
+    return drawPixels(src);
+  }
+
+  // Fetch refused (Firefox without host permission, CORS...): try the <img> already shown.
+  // A cross-origin icon taints the canvas and getImageData throws: neutral row then.
+  async function shownIconPixels() {
+    const img = $("favicon");
+    if (img.hidden || !img.src) throw new Error("no icon");
+    await img.decode();
+    return drawPixels(img);
+  }
+
+  // Short cache check (a data: favicon would otherwise be stored whole in storage.session).
+  function urlTag(url) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < url.length; i++) h = Math.imul(h ^ url.charCodeAt(i), 0x01000193);
+    return url.length.toString(36) + "." + (h >>> 0).toString(36);
+  }
+
+  function rgbToHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2;
+    if (max === min) return [0, 0, l];
+    const d = max - min;
+    const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    let h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return [h * 60, s, l];
+  }
+
+  function hslToRgb(h, s, l) {
+    const k = (n) => (n + h / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
+    return [f(0), f(8), f(4)].map((v) => Math.round(v * 255)).join(", ");
+  }
+
+  function iconColors(px) {
+    const N = 18; // 20° hue buckets
+    const buckets = Array.from({ length: N }, () => ({ w: 0, x: 0, y: 0, s: 0, l: 0 }));
+    let opaque = 0, colored = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const a = px[i + 3] / 255;
+      if (a < 0.5) continue;
+      opaque++;
+      const [h, s, l] = rgbToHsl(px[i], px[i + 1], px[i + 2]);
+      if (s < 0.22 || l < 0.12 || l > 0.92) continue; // greys, near black / white
+      colored++;
+      const w = a * s * (1 - Math.abs(l - 0.55));
+      const bk = buckets[Math.floor(h / (360 / N)) % N];
+      const rad = (h * Math.PI) / 180;
+      bk.w += w;
+      bk.x += Math.cos(rad) * w; // circular mean of the hue inside the bucket
+      bk.y += Math.sin(rad) * w;
+      bk.s += s * w;
+      bk.l += l * w;
+    }
+    if (!opaque) return null;
+    // Mostly grey icon (GitHub, Wikipedia, X...): neutral fade instead of nothing.
+    if (colored / opaque < 0.08) return { a: "200, 200, 200", grey: true };
+    // Merge each bucket with its neighbours so a hue split across two buckets still wins.
+    const score = buckets.map((_, i) => buckets[i].w + 0.5 * (buckets[(i + 1) % N].w + buckets[(i + N - 1) % N].w));
+    const order = score.map((v, i) => i).sort((p, q) => score[q] - score[p]);
+    const tone = (i) => {
+      const b = buckets[i];
+      if (!b.w) return null;
+      const h = ((Math.atan2(b.y, b.x) * 180) / Math.PI + 360) % 360;
+      const s = Math.min(0.85, Math.max(0.5, b.s / b.w));
+      const l = Math.min(0.66, Math.max(0.52, b.l / b.w));
+      return hslToRgb(h, s, l);
+    };
+    const first = order[0];
+    const out = { a: tone(first) };
+    // Second colour: at least 60° away and a real share of the icon.
+    const second = order.find((i) => {
+      const d = Math.min(Math.abs(i - first), N - Math.abs(i - first));
+      return d >= 3 && buckets[i].w >= buckets[first].w * 0.25;
+    });
+    if (second !== undefined) out.b = tone(second);
+    return out;
+  }
+
+  async function siteGlow(url) {
+    const key = "glow:" + host;
+    const tag = urlTag(url);
+    try {
+      const cached = (await chrome.storage.session.get(key))[key];
+      if (cached && cached.v === GLOW_VER && cached.tag === tag) return applyGlow(cached);
+    } catch (e) { /* no storage.session: compute every time */ }
+    try {
+      let px;
+      try {
+        px = await iconPixels(url);
+      } catch (e) {
+        px = await shownIconPixels();
+      }
+      const g = iconColors(px);
+      if (!g) return;
+      applyGlow(g);
+      chrome.storage.session.set({ [key]: { ...g, v: GLOW_VER, tag } }).catch(() => {});
+    } catch (e) {
+      /* no icon or unreadable: keep the neutral row */
     }
   }
 
@@ -669,6 +809,341 @@
 
   $("clear").addEventListener("click", () => chrome.storage.local.set({ history: [] }));
 
+  /* ---------- Tools: ads, trackers, cookies, links (state from each module's bg.js) ---------- */
+
+  const tabId = tab ? tab.id : null;
+
+  async function ask(msg) {
+    try {
+      return await chrome.runtime.sendMessage({ tabId, ...msg });
+    } catch (e) {
+      return undefined;
+    }
+  }
+
+  // Old service worker (extension updated on disk, not reloaded): messages resolve undefined.
+  function stale(name, on) {
+    const panel = $(`panel-${name}`);
+    panel.classList.toggle("stale", on);
+    if (on && !panel.querySelector(".stale-msg")) {
+      const p = document.createElement("div");
+      p.className = "stale-msg";
+      p.textContent = "Rechargez l'extension (↻ dans la page des extensions).";
+      panel.append(p);
+    }
+    return on;
+  }
+  const bad = (st) => !st || typeof st !== "object" || !("enabled" in st);
+
+  function setOn(name, p, on) {
+    $(`${p}-global`).checked = on;
+    $(`${p}-hero`).classList.toggle("on", on);
+    $(`panel-${name}`).classList.toggle("off", !on);
+  }
+
+  function siteRow(p, h, siteOn, excludedBy) {
+    const sw = $(`${p}-site`);
+    const note = $(`${p}-note`);
+    const row = $(`${p}-site-row`);
+    if (h) {
+      $(`${p}-host`).textContent = h;
+      sw.checked = !!siteOn;
+      sw.disabled = false;
+      note.classList.toggle("off", !siteOn);
+      note.textContent = siteOn
+        ? "Actif sur ce site"
+        : excludedBy && excludedBy !== h
+        ? `Désactivé via ${excludedBy}`
+        : "Désactivé sur ce site";
+      row.classList.remove("unsupported");
+    } else {
+      $(`${p}-host`).textContent = "Page non supportée";
+      sw.checked = false;
+      sw.disabled = true;
+      note.classList.remove("off");
+      note.textContent = "Pages internes du navigateur";
+      row.classList.add("unsupported");
+    }
+  }
+
+  function exList(p, entries, onRemove) {
+    const ul = $(`${p}-ul`);
+    ul.textContent = "";
+    for (const entry of entries) {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.textContent = entry;
+      const btn = document.createElement("button");
+      btn.className = "remove";
+      btn.title = `Réactiver sur ${entry}`;
+      btn.append(svg(X_ICON));
+      btn.addEventListener("click", () => {
+        li.classList.add("leaving");
+        setTimeout(() => onRemove(entry), 200);
+      });
+      li.append(name, btn);
+      ul.append(li);
+    }
+    $(`${p}-count`).textContent = entries.length;
+    $(`${p}-empty`).hidden = entries.length > 0;
+  }
+
+  // Generic fold heads (the theme panel wires its own).
+  for (const f of document.querySelectorAll(".panel.tool .fold")) {
+    f.querySelector(".fold-head").addEventListener("click", () => toggleFold(f.id));
+  }
+
+  /* ----- Pubs ----- */
+
+  let abHost = null;
+  async function loadAds() {
+    const st = await ask({ type: "ab-state" });
+    if (stale("ads", bad(st))) return;
+    abHost = st.host;
+    setOn("ads", "ab", st.enabled);
+    $("ab-count").textContent = st.blocked || 0;
+    $("ab-tcount").textContent = st.blocked > 99 ? "99+" : st.blocked;
+    $("ab-tcount").hidden = !(st.enabled && st.blocked > 0);
+    siteRow("ab", st.host, st.siteEnabled);
+    $("ab-pick").disabled = !st.host || !st.siteEnabled;
+    $("ab-unpick").hidden = !st.customCount;
+    $("ab-custom").textContent = st.customCount || 0;
+
+    const ul = $("ab-recent");
+    ul.textContent = "";
+    for (const r of (st.recent || []).slice(0, 4)) {
+      const li = document.createElement("li");
+      const h = document.createElement("span");
+      h.textContent = r.host;
+      const c = document.createElement("b");
+      c.textContent = r.count;
+      li.append(h, c);
+      ul.append(li);
+    }
+    $("ab-recent-empty").hidden = ul.children.length > 0;
+
+    const lists = $("ab-lists-ul");
+    lists.textContent = "";
+    for (const l of st.lists || []) {
+      const li = document.createElement("li");
+      const lab = document.createElement("label");
+      lab.className = "opt";
+      lab.title = `${l.desc || ""}${l.rules ? ` · ${l.rules.toLocaleString("fr-FR")} règles` : ""}`;
+      const name = document.createElement("span");
+      name.textContent = l.name;
+      const sw = document.createElement("span");
+      sw.className = "switch small";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = !!l.enabled;
+      input.addEventListener("change", () => ask({ type: "ab-set", list: l.id, value: input.checked }).then(loadAds));
+      const track = document.createElement("span");
+      track.className = "track";
+      const knob = document.createElement("span");
+      knob.className = "knob";
+      track.append(knob);
+      sw.append(input, track);
+      lab.append(name, sw);
+      li.append(lab);
+      lists.append(li);
+    }
+    const n = (st.lists || []).filter((l) => l.enabled).length;
+    $("ab-lists-count").textContent = `${n}/${(st.lists || []).length}`;
+    $("ab-cosmetic").checked = !!st.cosmetic;
+  }
+
+  $("ab-global").addEventListener("change", (e) => ask({ type: "ab-set", enabled: e.target.checked }).then(loadAds));
+  $("ab-site").addEventListener("change", (e) => ask({ type: "ab-site", host: abHost, enabled: e.target.checked }).then(loadAds));
+  $("ab-cosmetic").addEventListener("change", (e) => ask({ type: "ab-set", cosmetic: e.target.checked }).then(loadAds));
+  $("ab-pick").addEventListener("click", async () => {
+    const r = await ask({ type: "ab-pick" });
+    if (r && r.ok) window.close();
+    else toast("Impossible sur cette page", "#7D7D7D");
+  });
+  $("ab-unpick").addEventListener("click", () => ask({ type: "ab-unpick", host: abHost }).then(loadAds));
+
+  /* ----- Traceurs ----- */
+
+  const TI = globalThis.TwilightTrackerIcons || {};
+  const REASONS = { cookie: "cookie", beacon: "balise", pixel: "pixel" };
+  const STATES = [
+    ["block", "Bloquer"],
+    ["cookieblock", "Bloquer les cookies"],
+    ["allow", "Autoriser"],
+  ];
+
+  async function loadTrackers() {
+    const st = await ask({ type: "tr-state" });
+    if (stale("trackers", bad(st))) return;
+    setOn("trackers", "tr", st.enabled);
+    const c = st.counts || {};
+    $("tr-c-block").textContent = c.blocked || 0;
+    $("tr-c-cookie").textContent = c.cookieblocked || 0;
+    $("tr-c-allow").textContent = c.allowed || 0;
+    siteRow("tr", st.host, st.siteEnabled);
+    $("tr-learned").textContent = `Appris : ${st.learned || 0}`;
+
+    const ul = $("tr-list");
+    ul.textContent = "";
+    for (const d of st.domains || []) {
+      const li = document.createElement("li");
+      li.className = `tr-row s-${d.state}`;
+      const name = document.createElement("div");
+      name.className = "tr-name";
+      const dn = document.createElement("span");
+      dn.className = "tr-domain";
+      dn.textContent = d.domain;
+      dn.title = `${d.domain} · ${d.count || 0} requête(s)${d.sites ? ` · pisteur vu sur ${d.sites} site(s)` : ""}`;
+      name.append(dn);
+      for (const r of d.reasons || []) {
+        const b = document.createElement("span");
+        b.className = "rbadge";
+        b.textContent = REASONS[r] || r;
+        name.append(b);
+      }
+      if (d.user) {
+        const b = document.createElement("span");
+        b.className = "rbadge user";
+        b.textContent = "manuel";
+        b.title = "Choix manuel : recliquez l'état actif pour revenir au réglage appris";
+        name.append(b);
+      }
+      const seg = document.createElement("div");
+      seg.className = "seg";
+      for (const [action, label] of STATES) {
+        const btn = document.createElement("button");
+        btn.className = `seg-${action}` + (d.state === action ? " on" : "");
+        btn.title = label;
+        if (TI[action]) btn.append(svg(TI[action]));
+        btn.addEventListener("click", () => {
+          const a = d.state === action && d.user ? "reset" : action;
+          ask({ type: "tr-domain", domain: d.domain, action: a }).then(loadTrackers);
+        });
+        seg.append(btn);
+      }
+      li.append(name, seg);
+      ul.append(li);
+    }
+    $("tr-empty").hidden = ul.children.length > 0;
+    ul.hidden = ul.children.length === 0;
+  }
+
+  $("tr-global").addEventListener("change", (e) => ask({ type: "tr-set", enabled: e.target.checked }).then(loadTrackers));
+  $("tr-site").addEventListener("change", (e) =>
+    ask({ type: "tr-site", host: $("tr-host").textContent, enabled: e.target.checked }).then(loadTrackers)
+  );
+  let resetArmed = 0;
+  $("tr-reset").addEventListener("click", async () => {
+    const btn = $("tr-reset");
+    if (!resetArmed) {
+      btn.textContent = "Confirmer la réinitialisation ?";
+      btn.classList.add("armed");
+      resetArmed = setTimeout(() => {
+        resetArmed = 0;
+        btn.textContent = "Réinitialiser";
+        btn.classList.remove("armed");
+      }, 3000);
+      return;
+    }
+    clearTimeout(resetArmed);
+    resetArmed = 0;
+    btn.textContent = "Réinitialiser";
+    btn.classList.remove("armed");
+    await ask({ type: "tr-reset" });
+    toast("Apprentissage réinitialisé");
+    loadTrackers();
+  });
+
+  /* ----- Cookies ----- */
+
+  const CI = globalThis.TwilightCookieIcons || {};
+  const CK_METHOD = {
+    click: "refusé",
+    settings: "refusé via les paramètres",
+    hidden: "masqué (aucun bouton de refus)",
+  };
+  let ckHost = null;
+
+  async function loadCookies() {
+    const st = await ask({ type: "ck-state" });
+    if (stale("cookies", bad(st))) return;
+    ckHost = st.host;
+    setOn("cookies", "ck", st.enabled);
+    const icon = $("ck-icon");
+    icon.textContent = "";
+    const ic = st.enabled && st.siteEnabled ? CI.on : CI.off;
+    if (ic) icon.append(svg(ic));
+    $("ck-sub").textContent =
+      `${st.total || 0} bandeau${st.total > 1 ? "x" : ""} refusé${st.total > 1 ? "s" : ""}` +
+      (st.hostCount > 0 ? ` · dont ${st.hostCount} sur ce site` : "");
+    siteRow("ck", st.host, st.siteEnabled, st.excludedBy);
+    const h = st.handledOnTab;
+    $("ck-handled").textContent = h
+      ? `Bandeau ${h.cmp ? h.cmp + " " : ""}${CK_METHOD[h.method] || "refusé"}`
+      : "Aucun bandeau détecté sur cette page";
+    $("ck-retry").disabled = !st.supported || !st.enabled || !st.siteEnabled;
+    exList("ck-ex", st.excluded || [], (entry) => ask({ type: "ck-remove", entry }).then(loadCookies));
+  }
+
+  $("ck-global").addEventListener("change", (e) => ask({ type: "ck-set", enabled: e.target.checked }).then(loadCookies));
+  $("ck-site").addEventListener("change", (e) => ask({ type: "ck-site", host: ckHost, enabled: e.target.checked }).then(loadCookies));
+  $("ck-retry").addEventListener("click", async () => {
+    const r = await ask({ type: "ck-retry" });
+    toast(r && r.ok ? "Nouvelle tentative…" : "Rechargez la page", r && r.ok ? undefined : "#7D7D7D");
+    setTimeout(loadCookies, 1500);
+  });
+
+  /* ----- Liens ----- */
+
+  let lcHost = null;
+  async function loadLinks() {
+    const st = await ask({ type: "lc-state" });
+    if (stale("links", bad(st))) return;
+    lcHost = st.host;
+    setOn("links", "lc", st.enabled);
+    $("lc-total").textContent = st.total || 0;
+    siteRow("lc", st.host, st.siteEnabled, st.excludedBy);
+    $("lc-copy").checked = !!st.copy;
+    const box = $("lc-params");
+    box.textContent = "";
+    const last = st.lastCleaned;
+    if (last && last.removed && last.removed.length) {
+      for (const p of last.removed) {
+        const c = document.createElement("span");
+        c.className = "pchip";
+        c.textContent = p;
+        box.append(c);
+      }
+      $("lc-last").textContent = last.url || "";
+      $("lc-last").title = last.orig ? `Avant : ${last.orig}` : "";
+    } else {
+      $("lc-last").textContent = "Aucun lien nettoyé sur cet onglet.";
+      $("lc-last").title = "";
+    }
+    $("lc-once").hidden = !(last && last.current && last.orig);
+    exList("lc-ex", st.excluded || [], (entry) => ask({ type: "lc-unexclude", entry }).then(loadLinks));
+  }
+
+  $("lc-global").addEventListener("change", (e) => ask({ type: "lc-set", enabled: e.target.checked }).then(loadLinks));
+  $("lc-copy").addEventListener("change", (e) => ask({ type: "lc-set", copy: e.target.checked }).then(loadLinks));
+  $("lc-site").addEventListener("change", (e) => ask({ type: "lc-site", host: lcHost, enabled: e.target.checked }).then(loadLinks));
+  $("lc-once").addEventListener("click", async () => {
+    const r = await ask({ type: "lc-once" });
+    if (r && r.ok) window.close();
+    else toast("Impossible sur cette page", "#7D7D7D");
+  });
+
+  tabHooks.ads = loadAds;
+  tabHooks.trackers = loadTrackers;
+  tabHooks.cookies = loadCookies;
+  tabHooks.links = loadLinks;
+  function loadTools() {
+    loadAds();
+    loadTrackers();
+    loadCookies();
+    loadLinks();
+  }
+
   /* ---------- Shortcuts ---------- */
 
   try {
@@ -693,6 +1168,7 @@
   });
 
   if (current === "videos") tabHooks.videos(); // hook registered after the first showTab
+  loadTools();
   setFavicon();
   loadVideos();
   renderDark(await S.getSettings());

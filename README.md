@@ -5,17 +5,22 @@
 <h1 align="center">Twilight</h1>
 
 <p align="center">
-  Thème sombre aux couleurs de Claude, téléchargeur de vidéos et pipette écran.<br>
+  Thème sombre aux couleurs de Claude, bloqueur de pub, anti-traceurs, refus des cookies,<br>
+  liens propres, téléchargeur de vidéos et pipette écran.<br>
   Une seule extension, pour <b>Chrome</b>, <b>Edge</b> et <b>Firefox</b> (Manifest V3).
 </p>
 
 ---
 
-Twilight réunit trois outils **indépendants** dans un seul popup à onglets (Thème · Vidéos · Pipette), compact et sans défilement :
+Twilight réunit sept outils **indépendants** dans un seul popup à onglets (Thème · Pubs · Traceurs · Cookies · Liens · Vidéos · Pipette), compact et sans défilement. Les onglets n'affichent qu'une icône : le nom apparaît au survol.
 
 | | Outil | Raccourci |
 |---|---|---|
 | 🌙 | **Thème sombre** : recolore les sites, désactivable par site | `Alt+Shift+D` |
+| 🛡️ | **Bloqueur de pub** : EasyList, Liste FR et EasyPrivacy, masquage d'éléments, désactivable par site | — |
+| 👁️ | **Anti-traceurs** : apprend quels domaines tiers pistent d'un site à l'autre et les bloque | — |
+| 🍪 | **Refus des cookies** : refuse automatiquement les bandeaux de consentement | — |
+| 🔗 | **Liens propres** : retire les paramètres de pistage des URL (utm_*, fbclid…) | — |
 | 🎬 | **Vidéos** : détecte les vidéos de la page (YouTube compris) et les télécharge en MP4 | — |
 | 💧 | **Pipette écran** : n'importe quel pixel du PC, copie le hexa | `Alt+Shift+X` |
 
@@ -42,7 +47,7 @@ Palette :
 
 **Dans le popup**
 - Interrupteur global (l'icône de l'onglet passe de la lune au soleil).
-- Interrupteur « actif sur ce site » : exclut le domaine et ses sous-domaines.
+- Interrupteur « actif sur ce site » : exclut le domaine et ses sous-domaines. La ligne du site prend un fondu aux couleurs de sa favicon (couleur dominante, plus une seconde teinte si l'icône en a deux ; halo neutre pour une icône grise).
 - Liste des sites exclus, ✕ pour réactiver.
 - Badge `OFF` sur l'icône quand le site courant est exclu.
 
@@ -51,6 +56,32 @@ dans `Documents/Twilight/<site>_<date>/` (via le compagnon ; sinon `Télécharge
 (`capture.jpg`) et un diagnostic (`rapport.md` : zones restées claires, textes peu lisibles regroupés par couleurs,
 champs de formulaire, icônes invisibles, feuilles CSS bloquées, et la règle CSS du site à l'origine de chaque
 problème). Donne ce dossier à Claude : il corrige le moteur ou ajoute un correctif dans `src/dark/sites.js`.
+
+## 🛡️ Bloqueur de pub
+
+- Blocage réseau par règles `declarativeNetRequest` statiques générées depuis **EasyList**, **Liste FR** et **EasyPrivacy** (chaque liste activable dans le pli « Listes de filtres »).
+- Masquage d'éléments (filtres cosmétiques) injecté avec `scripting.insertCSS`, désactivable.
+- **Masquer un élément** : cliquez sur un élément de la page pour le cacher ; « Annuler mes masquages » les retire pour le site.
+- Nombre de requêtes bloquées sur la page, et hôtes les plus bloqués. Le badge de l'icône affiche pubs + traceurs bloqués.
+
+## 👁️ Anti-traceurs
+
+- Fonctionne comme Privacy Badger (code propre) : un domaine tiers qui pose un cookie identifiant ou envoie des balises sur **3 sites différents** est bloqué.
+- Les domaines nécessaires au fonctionnement (CDN, connexion, paiement…) sont seulement **privés de cookies**.
+- Pour chaque domaine vu sur la page : Bloquer / Bloquer les cookies / Autoriser ; recliquer l'état actif d'un choix manuel revient au réglage appris.
+- Base de départ issue de badger-sett (EFF) ; « Réinitialiser » efface l'apprentissage.
+
+## 🍪 Refus des cookies
+
+- Détecte les bandeaux des plateformes connues (Didomi, OneTrust, Axeptio, Cookiebot…) puis, à défaut, par le texte ; clique **Refuser** ou décoche tout dans les paramètres. Ne clique jamais sur Accepter.
+- Sans bouton de refus, le bandeau est masqué. « Réessayer » relance la détection sur la page.
+- Désactivable par site (pli « Sites en exception »).
+
+## 🔗 Liens propres
+
+- Retire les paramètres de pistage (utm_*, fbclid, gclid, msclkid…) avant le chargement de la page (redirection `declarativeNetRequest`).
+- Nettoie aussi les liens copiés, et ajoute « Copier le lien propre » au menu contextuel.
+- « Recharger sans nettoyage » si un site a besoin de l'URL d'origine ; exceptions par site.
 
 ## 🎬 Vidéos
 
@@ -119,11 +150,24 @@ assets/logo.svg         logo maître
 src/background.js       badge, raccourcis, proxy CSS, rapports de sites
 src/shared/             réglages, presse-papier / historique
 src/dark/               thème sombre (color, rewriter, sites = correctifs par site, main)
+src/adblock/            bloqueur de pub : bg, content (cosmétique, sélecteur), rulesets/ + cosmetic/ générés
+src/trackers/           anti-traceurs : bg (apprentissage + règles), psl (Public Suffix List), seed / yellowlist
+src/cookies/            refus des cookies : rules (plateformes connues), content, bg
+src/linkclean/          liens propres : params (liste), clean, content (copie), bg (règles)
 src/video/              vidéos : detect (page), bg (réseau + téléchargements), hls (assemblage MP4), companion (yt-dlp), offscreen
 companion/              compagnon natif Python (yt-dlp) + install.ps1
 src/vendor/mux.min.js   mux.js 7.1.1 (Apache-2.0), conversion MPEG-TS → MP4
 src/popup/              menu
 scripts/render-icons.ps1  régénère les icônes
+scripts/build-adblock.mjs   régénère les règles du bloqueur de pub
+scripts/build-trackers.mjs  régénère psl.json et seed.json
+```
+
+Mettre à jour les listes :
+
+```
+node scripts/build-adblock.mjs
+node scripts/build-trackers.mjs
 ```
 
 ## Limites connues
@@ -135,4 +179,12 @@ scripts/render-icons.ps1  régénère les icônes
 
 ## Licence
 
-MIT
+Code : MIT. Données tierces (détails dans les `LICENSES.md` de chaque dossier) :
+
+| Données | Source | Licence |
+|---|---|---|
+| `src/adblock/rulesets/`, `src/adblock/cosmetic/` | [EasyList, EasyPrivacy](https://easylist.to/), [Liste FR](https://github.com/easylist/listefr) | CC BY-SA 3.0 (données dérivées, même licence) |
+| `src/trackers/psl.json` | [Public Suffix List](https://publicsuffix.org/) (Mozilla) | MPL-2.0 |
+| `src/trackers/seed.json` | [badger-sett](https://github.com/EFForg/badger-sett) (EFF) | MIT |
+| `src/trackers/yellowlist.json`, `src/cookies/rules.js`, `src/linkclean/params.js` | écrits pour Twilight | MIT |
+| `src/vendor/mux.min.js` | mux.js 7.1.1 | Apache-2.0 |
