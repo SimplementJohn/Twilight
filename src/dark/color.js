@@ -243,8 +243,8 @@
   function varRole(name, c) {
     const n = name.toLowerCase();
     if (/border|divider|outline|stroke|separator|rule|line/.test(n)) return "border";
-    if (/(^|[-_])(bg|background|surface|canvas|base|backdrop|fill|card|panel|paper|layer|body)/.test(n)) return "bg";
-    if (/(^|[-_])(text|fg|foreground|font|ink|heading|title|link|icon|color-default)/.test(n)) return "text";
+    if (/(^|[-_])(text|fg|foreground|font|ink|heading|title|link|icon|placeholder)/.test(n)) return "text";
+    if (/(^|[-_])(bg|background|surface|canvas|backdrop|fill|card|panel|paper|layer|body|overlay|elevation)/.test(n)) return "bg";
     return rgbToHsl(c).l > 0.5 ? "bg" : "text";
   }
 

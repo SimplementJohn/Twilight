@@ -110,8 +110,9 @@ html{background-color:#191919 !important;color-scheme:dark !important}
     return css;
   }
 
-  function rebuildSheets() {
+  function rebuildSheets(secondPass = false) {
     if (!running) return;
+    const varsBefore = R.varsVersion;
     const parts = [];
     const sheets = [...document.styleSheets];
     if (document.adoptedStyleSheets) sheets.push(...document.adoptedStyleSheets);
@@ -119,6 +120,12 @@ html{background-color:#191919 !important;color-scheme:dark !important}
       if (sheet.disabled || isOwn(sheet)) continue;
       const css = sheetCss(sheet);
       if (css) parts.push(css);
+    }
+    // New custom properties were found: sheets processed before them could not resolve
+    // their var() chains, so redo the whole pass once with the complete registry.
+    if (!secondPass && R.varsVersion !== varsBefore) {
+      sheetCache = new WeakMap();
+      return rebuildSheets(true);
     }
     const css = parts.join("\n");
     if (css !== lastCss) {
@@ -144,11 +151,11 @@ html{background-color:#191919 !important;color-scheme:dark !important}
   function flush() {
     timer = null;
     if (!running) return;
+    rebuildSheets(); // first: fills the custom property registry used by inline styles
     for (const el of pendingEls) {
       if (el.isConnected) R.processInlineTree(el);
     }
     pendingEls.clear();
-    rebuildSheets();
   }
 
   function onMutations(list) {

@@ -27,9 +27,41 @@
     stroke: "svg",
   };
 
+  /* ---------- Custom property registry ----------
+   * Design systems chain variables: `--text-default: var(--gray-500)` and `--gray-500: #000`.
+   * The palette color alone has no role (the same #000 is text AND dark background), so each
+   * reference is resolved to its final color and mapped with the role of the variable or
+   * property that uses it. */
+  const vars = new Map(); // name -> raw value as written by the site
+  let varsVersion = 0;
+  const VAR_ONLY = /^\s*var\(\s*(--[\w-]+)\s*(?:,\s*([^]*))?\)\s*$/;
+
+  function registerVar(name, value) {
+    const v = (value || "").trim();
+    if (!v || C.isOurs(v)) return;
+    if (vars.get(name) !== v) {
+      vars.set(name, v);
+      varsVersion++;
+    }
+  }
+
+  /** Follow var() references to a concrete value; null when it cannot be resolved. */
+  function resolveVar(value, depth = 0) {
+    const m = VAR_ONLY.exec(value);
+    if (!m) return value;
+    if (depth > 8) return null;
+    const v = vars.get(m[1]);
+    if (v !== undefined) return resolveVar(v, depth + 1);
+    return m[2] !== undefined ? resolveVar(m[2], depth + 1) : null;
+  }
+
   function mapDecl(prop, value) {
     const role = ROLE[prop] || (prop.startsWith("--") ? "var" : null);
     if (!role || !value) return null;
+    if (VAR_ONLY.test(value)) {
+      value = resolveVar(value);
+      if (!value) return null;
+    }
     if (role === "var") return C.mapVar(prop, value);
     if (role === "bgimg") return /gradient/i.test(value) ? C.mapValue(value, "bg") : null;
     return C.mapValue(value, role);
@@ -40,7 +72,9 @@
     let out = "";
     for (let i = 0; i < style.length; i++) {
       const p = style[i];
-      const nv = mapDecl(p, style.getPropertyValue(p));
+      const v = style.getPropertyValue(p);
+      if (p.startsWith("--")) registerVar(p, v);
+      const nv = mapDecl(p, v);
       if (nv !== null) out += `${p}:${nv}${style.getPropertyPriority(p) ? " !important" : ""};`;
     }
     return out;
@@ -142,6 +176,7 @@
       const p = st[i];
       const v = st.getPropertyValue(p);
       if (C.isOurs(v)) continue;
+      if (p.startsWith("--")) registerVar(p, v);
       const nv = mapDecl(p, v);
       if (nv !== null) {
         map = map || new Map();
@@ -225,5 +260,8 @@
     processInlineTree,
     restoreInline,
     restoreAllInline,
+    get varsVersion() {
+      return varsVersion;
+    },
   };
 })(globalThis);
