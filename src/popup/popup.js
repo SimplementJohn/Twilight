@@ -1194,6 +1194,8 @@
     $("lc-total").textContent = st.total || 0;
     siteRow("lc", st.host, st.siteEnabled, st.excludedBy, st.paused);
     $("lc-copy").checked = !!st.copy;
+    $("lc-unshorten").checked = st.unshorten !== false;
+    $("lc-amp").checked = st.amp !== false;
     const box = $("lc-params");
     box.textContent = "";
     const last = st.lastCleaned;
@@ -1216,6 +1218,8 @@
 
   $("lc-global").addEventListener("change", (e) => ask({ type: "lc-set", enabled: e.target.checked }).then(loadLinks));
   $("lc-copy").addEventListener("change", (e) => ask({ type: "lc-set", copy: e.target.checked }).then(loadLinks));
+  $("lc-unshorten").addEventListener("change", (e) => ask({ type: "lc-set", unshorten: e.target.checked }).then(loadLinks));
+  $("lc-amp").addEventListener("change", (e) => ask({ type: "lc-set", amp: e.target.checked }).then(loadLinks));
   $("lc-site").addEventListener("change", (e) => ask({ type: "lc-site", host: lcHost, enabled: e.target.checked }).then(loadLinks));
   $("lc-once").addEventListener("click", async () => {
     const r = await ask({ type: "lc-once" });

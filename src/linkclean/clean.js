@@ -7,8 +7,17 @@
 
   const P = g.TwilightLinkParams;
 
-  const RULE_FIRST = 3000; // dynamic rules 3000-3089 (navigation cleaning)
+  const RULE_FIRST = 3000; // dynamic rules 3000-3084 (navigation cleaning), 3085-3089 (AMP)
   const RULE_LAST_DYNAMIC = 3089;
+  const RULE_LAST_CLEAN = 3084;
+  const AMP_FIRST = 3085;
+  const AMP_PRIORITY = 1550000; // above the cleaning rules (only one redirect applies), below "once"
+  /* Google AMP viewer and AMP cache URLs -> the publisher's page (DNR regexSubstitution).
+   * The redirect is a new request: the cleaning rules apply to it in turn. */
+  const AMP_RULES = [
+    { regex: "^https://www\\.google\\.[a-z.]+/amp/s/(.+)$", sub: "https://\\1" },
+    { regex: "^https://[a-z0-9-]+\\.cdn\\.ampproject\\.org/[cv]/s/(.+)$", sub: "https://\\1" },
+  ];
   const SESSION_FIRST = 3090; // session rules 3090-3099 ("recharger sans nettoyage")
   const SESSION_LAST = 3099;
   const PRIORITY = 1500000;
@@ -100,6 +109,27 @@
     return cleanUrl(url, opts).removed.length > 0;
   }
 
+  /** Publisher URL behind a Google AMP / AMP-cache URL, or null (same patterns as AMP_RULES). */
+  function unAmp(input) {
+    const s = String(input || "");
+    for (const r of AMP_RULES) {
+      const m = new RegExp(r.regex).exec(s);
+      if (m) return "https://" + m[1];
+    }
+    return null;
+  }
+
+  const SHORT = new Set(lower(P.shorteners || []));
+  /** True when the URL's host is a known shortener (www. ignored, exact host only). */
+  function isShortener(input) {
+    try {
+      const u = new URL(String(input || ""));
+      return (u.protocol === "https:" || u.protocol === "http:") && SHORT.has(hostOf(u.hostname)) && u.pathname.length > 1;
+    } catch (e) {
+      return false;
+    }
+  }
+
   /* ---------- DNR ---------- */
 
   /** removeParams list for DNR: exact names + percent-encoded form when it differs. */
@@ -116,7 +146,7 @@
    * they go in excludedRequestDomains (navigating to the site) and excludedInitiatorDomains
    * (links clicked on the site, frames it embeds).
    */
-  function buildRules(excluded) {
+  function buildRules(excluded, opts) {
     const ex = [...new Set((excluded || []).map(hostOf).filter(Boolean))].sort();
     const condition = (extra) => {
       const c = { resourceTypes: ["main_frame", "sub_frame"], ...extra };
@@ -136,7 +166,7 @@
     const rules = [{ id: RULE_FIRST, priority: PRIORITY, action: redirect(globalParams), condition: condition({}) }];
     let id = RULE_FIRST + 1;
     for (const s of P.sites) {
-      if (id > RULE_LAST_DYNAMIC) break;
+      if (id > RULE_LAST_CLEAN) break;
       const extra = { requestDomains: lower(s.domains) };
       if (s.urlFilter) extra.urlFilter = s.urlFilter;
       rules.push({
@@ -144,6 +174,18 @@
         priority: PRIORITY + (s.urlFilter ? 2 : 1),
         action: redirect([...s.params, ...globalParams]),
         condition: condition(extra),
+      });
+    }
+    if (opts && opts.amp) {
+      AMP_RULES.forEach((r, i) => {
+        const c = { resourceTypes: ["main_frame"], regexFilter: r.regex };
+        if (ex.length) c.excludedInitiatorDomains = ex;
+        rules.push({
+          id: AMP_FIRST + i,
+          priority: AMP_PRIORITY,
+          action: { type: "redirect", redirect: { regexSubstitution: r.sub } },
+          condition: c,
+        });
       });
     }
     return rules;
@@ -161,6 +203,9 @@
     groupsFor,
     cleanUrl,
     hasTracking,
+    unAmp,
+    isShortener,
+    AMP_RULES,
     buildRules,
   };
 })(globalThis);

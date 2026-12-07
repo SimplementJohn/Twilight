@@ -188,6 +188,15 @@
 
   const GLOBAL = [...UTM, ...Object.values(GLOBAL_GROUPS).flat()];
 
+  /* URL shorteners resolved on click ("Déplier les liens courts"): HTTP redirect only, no page
+   * content needed. Only pure shorteners: a host that also serves real pages does not belong here. */
+  const SHORTENERS = [
+    "bit.ly", "t.co", "tinyurl.com", "ow.ly", "buff.ly", "is.gd", "v.gd", "rebrand.ly", "cutt.ly",
+    "shorturl.at", "lnkd.in", "t.ly", "rb.gy", "tiny.cc", "s.id", "dlvr.it", "fb.me", "amzn.to",
+    "bit.do", "ift.tt", "trib.al", "j.mp", "bl.ink", "short.io", "tr.ee", "shorturl.ly", "soo.gd",
+    "clck.ru", "qr.ae",
+  ];
+
   g.TwilightLinkParams = {
     UTM,
     GLOBAL_GROUPS,
@@ -197,5 +206,6 @@
     // Uppercase variants seen in the wild (DNR removeParams is case-sensitive).
     dnrVariants: ["UTM_SOURCE", "UTM_MEDIUM", "UTM_CAMPAIGN", "UTM_TERM", "UTM_CONTENT"],
     sites: SITES,
+    shorteners: SHORTENERS,
   };
 })(globalThis);

@@ -88,6 +88,8 @@ problème). Donne ce dossier à Claude : il corrige le moteur ou ajoute un corre
 - Retire les paramètres de pistage (utm_*, fbclid, gclid, msclkid…) avant le chargement de la page (redirection `declarativeNetRequest`).
 - Nettoie aussi les liens copiés, et ajoute « Copier le lien propre » au menu contextuel.
 - « Recharger sans nettoyage » si un site a besoin de l'URL d'origine ; exceptions par site.
+- **Déplier les liens courts au clic** (bit.ly, t.co, tinyurl, lnkd.in…) : Twilight suit la redirection en arrière-plan (sans cookies), nettoie la destination et l'ouvre directement. Rien n'est contacté pour les liens non cliqués.
+- **Contourner les pages AMP** : les URL AMP de Google (`google.com/amp/s/…`) et des caches `cdn.ampproject.org` redirigent vers le site ; une page AMP ouverte directement est remplacée par sa page normale (`link rel=canonical`).
 
 ## 🎬 Vidéos
 

@@ -1,6 +1,7 @@
 /* Twilight — Liens propres (background).
- * Navigation cleaning with declarativeNetRequest dynamic rules 3000-3089 (redirect +
- * queryTransform.removeParams), "recharger sans nettoyage" with session rules 3090-3099,
+ * Navigation cleaning with declarativeNetRequest dynamic rules 3000-3084 (redirect +
+ * queryTransform.removeParams), AMP redirects 3085-3089 (regexSubstitution, priority 1.55e6),
+ * "recharger sans nettoyage" with session rules 3090-3099, shortener resolution (lc-unshorten),
  * counting through webNavigation, context menu "Copier le lien propre", popup messages (lc-*).
  * Needs src/shared/settings.js, src/linkclean/params.js, src/linkclean/clean.js loaded first. */
 (function (g) {
@@ -12,7 +13,8 @@
   const dnr = chrome.declarativeNetRequest;
   const KEY = "linkclean";
   const STATS_KEY = "linkcleanStats";
-  const DEFAULTS = { enabled: true, excluded: [], copy: true };
+  const DEFAULTS = { enabled: true, excluded: [], copy: true, amp: true, unshorten: true };
+  const UNSHORT_MS = 3000;
   const MAX_PARAMS = 300;
   const ONCE_MS = 60000;
   const MENU_ID = "lc-copy-link";
@@ -28,6 +30,8 @@
     return {
       enabled: s.enabled !== false,
       copy: s.copy !== false,
+      amp: s.amp !== false,
+      unshorten: s.unshorten !== false,
       excluded: Array.isArray(s.excluded) ? s.excluded.filter((e) => typeof e === "string" && e) : [],
     };
   }
@@ -74,7 +78,7 @@
       mode = s.enabled ? "nav" : "off";
       return;
     }
-    const want = s.enabled && !dnrBroken ? C.buildRules(effExcluded(s)) : [];
+    const want = s.enabled && !dnrBroken ? C.buildRules(effExcluded(s), { amp: s.amp }) : [];
     let current = [];
     try {
       current = (await dnr.getDynamicRules()).filter((r) => inRange(r.id));
@@ -378,6 +382,42 @@
     });
   }
 
+  /* ---------- "Déplier les liens courts": resolve a shortener on click ---------- */
+
+  /** Final URL after the shortener's HTTP redirects (HEAD, then GET cut after the headers), or null. */
+  async function resolveShort(url) {
+    for (const method of ["HEAD", "GET"]) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), UNSHORT_MS);
+      try {
+        const res = await fetch(url, { method, redirect: "follow", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", signal: ctl.signal });
+        if (method === "GET") ctl.abort(); // the headers are enough: drop the body
+        if (res.url && res.url !== url && /^https?:/i.test(res.url)) return res.url;
+      } catch (e) {
+        /* timeout, network error, HEAD refused: try GET, then give up */
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return null;
+  }
+
+  async function unshorten(msg, sender) {
+    const tab = sender.tab;
+    const src = String(msg.url || "");
+    const s = await getSettings();
+    if (!tab || !s.enabled || !s.unshorten || !C.isShortener(src)) return { ok: false };
+    const final = await resolveShort(src);
+    const r = final ? C.cleanUrl(final, { excluded: effExcluded(s) }) : { url: src, removed: [] };
+    if (final) bump(["(lien court)", ...r.removed]);
+    if (msg.newTab) {
+      await chrome.tabs.create({ url: r.url, openerTabId: tab.id, index: tab.index + 1, windowId: tab.windowId, active: true });
+    } else {
+      await chrome.tabs.update(tab.id, { url: r.url });
+    }
+    return { ok: true, url: r.url, resolved: !!final };
+  }
+
   /* ---------- Popup state ---------- */
 
   async function stateFor(tabId) {
@@ -395,6 +435,8 @@
     return {
       enabled: s.enabled,
       copy: s.copy,
+      amp: s.amp,
+      unshorten: s.unshorten,
       mode,
       host,
       siteEnabled: !excludedBy,
@@ -433,6 +475,8 @@
         const patch = {};
         if (typeof msg.enabled === "boolean") patch.enabled = msg.enabled;
         if (typeof msg.copy === "boolean") patch.copy = msg.copy;
+        if (typeof msg.amp === "boolean") patch.amp = msg.amp;
+        if (typeof msg.unshorten === "boolean") patch.unshorten = msg.unshorten;
         await saveSettings(patch);
         await syncRules();
         return stateFor(msg.tabId);
@@ -451,6 +495,8 @@
         return { ok: true, ...(await reloadWithoutCleaning(msg.tabId)) };
       case "lc-clean":
         return C.cleanUrl(msg.url);
+      case "lc-unshorten": // content script: a shortener link was clicked
+        return unshorten(msg, sender);
       case "lc-copied": // content script cleaned a copied URL
         if (sender.tab) bump(Array.isArray(msg.removed) ? msg.removed.slice(0, 50) : []);
         return { ok: true };
