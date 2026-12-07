@@ -174,7 +174,6 @@ node scripts/build-trackers.mjs
 
 ## Limites connues
 
-- Firefox : shadow DOM avec `adoptedStyleSheets` recoloré seulement en partie (l'API ne permet pas d'y ajouter une feuille depuis l'extension).
 - Les pages internes (`chrome://`, store, `about:`) ne peuvent pas être modifiées par une extension : rien n'y est appliqué.
 - La pipette écran utilise la loupe native du navigateur.
 - Sur certaines configurations, le navigateur ferme le popup quand la pipette s'ouvre : relancer depuis le raccourci.
