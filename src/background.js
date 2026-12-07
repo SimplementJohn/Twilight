@@ -49,6 +49,7 @@ function blockedOn(tabId) {
 
 async function updateBadge(tab, settings) {
   if (!tab || tab.id === undefined || tab.id < 0) return;
+  await S.pausedReady;
   const host = S.normalizeHost(tab.url || "");
   const n = blockedOn(tab.id);
   let text = "";
@@ -56,7 +57,7 @@ async function updateBadge(tab, settings) {
   if (n > 0) {
     text = n > 999 ? "999+" : String(n);
     count = true;
-  } else if (host && (!settings.enabled || S.isExcluded(host, settings.excluded))) text = "OFF";
+  } else if (host && (!settings.enabled || S.isExcluded(host, settings.excluded) || S.isPaused(host))) text = "OFF";
   try {
     await chrome.action.setBadgeText({ tabId: tab.id, text });
     if (text) {
@@ -105,7 +106,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "sync" && (changes.enabled || changes.excluded)) updateAllBadges();
+  if (area === "sync" && (changes.enabled || changes.excluded || changes.paused)) updateAllBadges();
 });
 
 chrome.runtime.onInstalled.addListener(updateAllBadges);

@@ -43,6 +43,8 @@
     }
   }
   const covers = (list, host) => !!host && list.some((e) => host === e || host.endsWith("." + e));
+  /** Site switched off here, or the whole of Twilight paused on it. */
+  const siteOff = (s, host) => !!host && (covers(s.disabled, host) || (S && S.isPaused(host)));
 
   /* ======================================================================
    * Settings
@@ -93,7 +95,8 @@
     } catch (e) {
       console.warn("Twilight adblock: rulesets", e);
     }
-    const domains = [...new Set(s.disabled.map((h) => cleanHost(h)).filter((h) => h && /^[a-z0-9.-]+$/.test(h)))];
+    const paused = S ? await S.getPaused() : [];
+    const domains = [...new Set([...s.disabled, ...paused].map((h) => cleanHost(h)).filter((h) => h && /^[a-z0-9.-]+$/.test(h)))];
     const addRules =
       s.enabled && domains.length
         ? [
@@ -116,8 +119,8 @@
   chrome.runtime.onInstalled.addListener(() => apply());
   chrome.runtime.onStartup.addListener(() => apply());
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "sync" && changes[KEY]) {
-      cached = normalize(changes[KEY].newValue);
+    if (area === "sync" && (changes[KEY] || changes.paused)) {
+      if (changes[KEY]) cached = normalize(changes[KEY].newValue);
       apply().then(refreshAllTabs);
     }
   });
@@ -201,10 +204,11 @@
   async function record(tabId, reqUrl, initiator) {
     if (tabId < 0) return;
     const s = await getSettings();
+    if (S) await S.pausedReady;
     if (!s.enabled) return;
     const known = tabs.get(tabId);
     const page = (known && known.page) || hostOf(initiator || "");
-    if (page && covers(s.disabled, page)) return;
+    if (page && siteOff(s, page)) return;
     // The badge adds pubs + traceurs: a request the tracker rules blocked is counted there, not here.
     const TT = globalThis.TwilightTrackers;
     const init = hostOf(initiator || "") || page;
@@ -428,10 +432,11 @@
   /** Common checks for a content-script request: global switch, site disable, frame host. */
   async function context(sender) {
     const s = await getSettings();
+    if (S) await S.pausedReady;
     const page = hostOf((sender.tab && sender.tab.url) || sender.url || "");
     let frame = hostOf(sender.url || "");
     if (!frame) frame = page; // about:blank / srcdoc frames inherit the page
-    const off = !s.enabled || !s.cosmetic || (page && covers(s.disabled, page));
+    const off = !s.enabled || !s.cosmetic || (page && siteOff(s, page));
     return { s, page, frame, off };
   }
 
@@ -575,6 +580,7 @@
       enabled: s.enabled,
       cosmetic: s.cosmetic,
       siteEnabled: !(host && covers(s.disabled, host)),
+      paused: !!(host && S && S.isPaused(host)),
       host,
       blocked: t.count,
       recent: Object.entries(t.hosts)
@@ -666,7 +672,7 @@
     },
     isActiveOn: async (host) => {
       const s = await getSettings();
-      return s.enabled && !covers(s.disabled, cleanHost(host));
+      return s.enabled && !siteOff(s, cleanHost(host));
     },
   };
 })(globalThis);

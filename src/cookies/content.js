@@ -515,9 +515,12 @@
 
   /* ---------- Settings ---------- */
 
+  let cfgNow = null;
   function apply(cfg) {
+    cfgNow = cfg;
     const c = cfg && typeof cfg === "object" ? cfg : {};
-    const on = c.enabled !== false && !S.matchExcluded(host, Array.isArray(c.excluded) ? c.excluded : []);
+    const on = c.enabled !== false && !S.matchExcluded(host, Array.isArray(c.excluded) ? c.excluded : []) &&
+      !S.isPaused(host);
     if (on && !active) {
       active = true;
       start();
@@ -526,13 +529,14 @@
     }
   }
 
-  chrome.storage.sync
-    .get("cookies")
-    .then((s) => apply(s.cookies))
+  Promise.all([chrome.storage.sync.get("cookies"), S.pausedReady])
+    .then(([s]) => apply(s.cookies))
     .catch(() => {});
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "sync" && changes.cookies) apply(changes.cookies.newValue);
+    if (area !== "sync") return;
+    if (changes.cookies) apply(changes.cookies.newValue);
+    else if (changes.paused) apply(cfgNow);
   });
 
   chrome.runtime.onMessage.addListener((msg) => {

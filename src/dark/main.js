@@ -739,20 +739,21 @@ html{background-color:#191919 !important;color-scheme:dark !important}
   }
 
   function apply(settings) {
-    const active = settings.enabled && !S.isExcluded(host, settings.excluded) && !(siteFix && siteFix.off);
+    const active = settings.enabled && !S.isExcluded(host, settings.excluded) && !S.isPaused(host) &&
+      !(siteFix && siteFix.off);
     if (active) start();
     else stop();
   }
 
-  S.getSettings()
-    .then((settings) => {
+  Promise.all([S.getSettings(), S.pausedReady])
+    .then(([settings]) => {
       prePaint.remove(); // before apply(): the already-dark check must not see it
       apply(settings);
     })
     .catch(() => prePaint.remove());
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "sync" || !(changes.enabled || changes.excluded)) return;
+    if (area !== "sync" || !(changes.enabled || changes.excluded || changes.paused)) return;
     // Turned back on by the user: judge "already dark" again (the page may have changed theme since).
     if (!running) nativeDark = false;
     S.getSettings().then(apply).catch(() => {});

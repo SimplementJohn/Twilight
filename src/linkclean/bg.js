@@ -47,6 +47,9 @@
     return cache;
   }
 
+  /** Own exceptions + hosts where Twilight is paused ("Pause sur ce site"). */
+  const effExcluded = (s) => [...new Set([...s.excluded, ...(S ? S.pausedList() : [])])];
+
   /* ---------- DNR rules (atomic rebuild) ---------- */
 
   const inRange = (id) => id >= C.RULE_FIRST && id <= C.RULE_LAST_DYNAMIC;
@@ -66,11 +69,12 @@
 
   async function doSync() {
     const s = await getSettings();
+    if (S) await S.pausedReady;
     if (!dnr || !dnr.updateDynamicRules) {
       mode = s.enabled ? "nav" : "off";
       return;
     }
-    const want = s.enabled && !dnrBroken ? C.buildRules(s.excluded) : [];
+    const want = s.enabled && !dnrBroken ? C.buildRules(effExcluded(s)) : [];
     let current = [];
     try {
       current = (await dnr.getDynamicRules()).filter((r) => inRange(r.id));
@@ -268,7 +272,7 @@
   async function noteCandidate(tabId, url) {
     const s = await getSettings();
     if (!s.enabled || onceTabs.has(tabId)) return null;
-    const r = C.cleanUrl(url, { excluded: s.excluded });
+    const r = C.cleanUrl(url, { excluded: effExcluded(s) });
     if (!r.removed.length) return null;
     pending.set(tabId, { orig: url, clean: r.url, removed: r.removed });
     return r;
@@ -394,6 +398,7 @@
       mode,
       host,
       siteEnabled: !excludedBy,
+      paused: !!host && S.isPaused(host),
       excludedBy,
       excluded: [...s.excluded].sort(),
       lastCleaned: st ? { url: st.url, orig: st.orig, removed: st.removed, at: st.at, current: !!tab && sameDoc(st.url, tab.url) } : null,
@@ -470,8 +475,8 @@
   /* ---------- Lifecycle ---------- */
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "sync" && changes[KEY]) {
-      cache = normalize(changes[KEY].newValue || DEFAULTS);
+    if (area === "sync" && (changes[KEY] || changes.paused)) {
+      if (changes[KEY]) cache = normalize(changes[KEY].newValue || DEFAULTS);
       syncRules();
     }
   });

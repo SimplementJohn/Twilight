@@ -38,8 +38,16 @@
       .map((i) => ({ ...i, title: i.title || t.title, thumb: i.thumb || (i.frameId ? "" : t.thumb) || "" }));
   }
 
+  /** "Pause sur ce site" (shared sync list): nothing is detected on the tab's page. */
+  function tabPaused(tabId) {
+    const S = g.TwilightSettings;
+    const t = tabs.get(tabId);
+    return !!(S && t && t.pageUrl && S.isPaused(S.normalizeHost(t.pageUrl)));
+  }
+
   function addItem(tabId, data) {
     if (tabId < 0 || !data.url || /^(blob|data|mediastream):/i.test(data.url)) return;
+    if (tabPaused(tabId)) return;
     let host;
     try {
       host = new URL(data.url).hostname;
@@ -147,6 +155,16 @@
   }
 
   chrome.tabs.onRemoved.addListener((tabId) => tabs.delete(tabId));
+
+  // Paused on a site: drop what was found on its tabs (downloads in progress stay).
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "sync" || !changes.paused) return;
+    for (const [tabId, t] of tabs) {
+      if (!tabPaused(tabId)) continue;
+      for (const [id, it] of t.items) if (it.status !== "downloading") t.items.delete(id);
+      notify(tabId);
+    }
+  });
   chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
     const t = tabs.get(tabId);
     if (info.url && t && t.pageUrl && cleanUrl(info.url) !== t.pageUrl) {

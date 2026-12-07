@@ -17,12 +17,17 @@
   /* ---------- Toast ---------- */
 
   let toastTimer = 0;
-  function toast(text, color) {
+  /** action: optional { label, fn } shown as a link in the toast (kept on screen longer). */
+  function toast(text, color, action) {
     $("toast-text").textContent = text;
     $("toast-dot").style.background = color || "var(--accent)";
+    const act = $("toast-act");
+    act.hidden = !action;
+    act.textContent = action ? action.label : "";
+    act.onclick = action ? action.fn : null;
     $("toast").classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => $("toast").classList.remove("show"), 1600);
+    toastTimer = setTimeout(() => $("toast").classList.remove("show"), action ? 4500 : 1600);
   }
 
   /* ---------- Tabs ---------- */
@@ -96,7 +101,6 @@
   function renderDark(settings) {
     $("global").checked = settings.enabled;
     document.body.classList.toggle("dark-on", settings.enabled);
-    $("status-text").textContent = settings.enabled ? "Actif" : "En pause";
     $("dark-sub").textContent = settings.enabled ? "Actif sur tous les sites" : "En pause partout";
 
     const site = $("site");
@@ -109,7 +113,11 @@
       note.classList.toggle("off", !!match);
       note.textContent = match && match !== host ? `Désactivé via ${match}` : match ? "Désactivé sur ce site" : "Actif sur ce site";
       $("site-row").classList.remove("unsupported");
-      if (!match && settings.enabled && tab) {
+      if (S.isPaused(host)) {
+        site.disabled = true;
+        note.classList.add("off");
+        note.textContent = PAUSED_NOTE;
+      } else if (!match && settings.enabled && tab) {
         // The page may have its own dark theme: the engine then stays off, say so.
         const check = () =>
           chrome.tabs.sendMessage(tab.id, { type: "twilight-status" }, { frameId: 0 }).then((r) => {
@@ -335,6 +343,47 @@
       /* no icon or unreadable: keep the neutral row */
     }
   }
+
+  /* ---------- Pause sur ce site (every tool, shared sync list `paused`) ---------- */
+
+  const PAUSED_NOTE = "Twilight en pause sur ce site";
+  let pausedHere = false;
+
+  function renderPause() {
+    pausedHere = !!host && S.isPaused(host);
+    document.body.classList.toggle("paused", pausedHere);
+    const b = $("pause");
+    b.disabled = !host;
+    b.classList.toggle("paused", pausedHere);
+    b.setAttribute("aria-pressed", pausedHere);
+    $("status-text").textContent = pausedHere ? "En pause" : "Actif";
+    b.title = !host
+      ? "Page non supportée"
+      : pausedHere
+      ? `Reprendre tous les outils sur ${host}`
+      : `Mettre tous les outils en pause sur ${host}`;
+  }
+
+  $("pause").addEventListener("click", async () => {
+    if (!host) return;
+    const next = !pausedHere;
+    try {
+      await S.setPaused(host, next);
+    } catch (e) {
+      return syncFail();
+    }
+    renderPause();
+    S.getSettings().then(renderDark).catch(() => {});
+    loadTools();
+    if (tabHooks.videos) tabHooks.videos();
+    toast(next ? `Pause sur ${host}` : `Twilight repris sur ${host}`, next ? "#7D7D7D" : undefined, {
+      label: "Recharger",
+      fn: () => {
+        chrome.tabs.reload(tab.id).catch(() => {});
+        window.close();
+      },
+    });
+  });
 
   $("global").addEventListener("change", (e) => S.setEnabled(e.target.checked).catch(syncFail));
   // A failed sync write (quota) must not leave the switch lying: say so and re-render the stored state.
@@ -862,16 +911,18 @@
     $(`panel-${name}`).classList.toggle("off", !on);
   }
 
-  function siteRow(p, h, siteOn, excludedBy) {
+  function siteRow(p, h, siteOn, excludedBy, paused) {
     const sw = $(`${p}-site`);
     const note = $(`${p}-note`);
     const row = $(`${p}-site-row`);
     if (h) {
       $(`${p}-host`).textContent = h;
       sw.checked = !!siteOn;
-      sw.disabled = false;
-      note.classList.toggle("off", !siteOn);
-      note.textContent = siteOn
+      sw.disabled = !!paused;
+      note.classList.toggle("off", !siteOn || !!paused);
+      note.textContent = paused
+        ? PAUSED_NOTE
+        : siteOn
         ? "Actif sur ce site"
         : excludedBy && excludedBy !== h
         ? `Désactivé via ${excludedBy}`
@@ -927,8 +978,8 @@
     $("ab-count").textContent = st.blocked || 0;
     $("ab-tcount").textContent = st.blocked > 99 ? "99+" : st.blocked;
     $("ab-tcount").hidden = !(st.enabled && st.blocked > 0);
-    siteRow("ab", st.host, st.siteEnabled);
-    $("ab-pick").disabled = !st.host || !st.siteEnabled;
+    siteRow("ab", st.host, st.siteEnabled, null, st.paused);
+    $("ab-pick").disabled = !st.host || !st.siteEnabled || !!st.paused;
     $("ab-unpick").hidden = !st.customCount;
     $("ab-custom").textContent = st.customCount || 0;
 
@@ -1005,7 +1056,7 @@
     $("tr-c-block").textContent = c.blocked || 0;
     $("tr-c-cookie").textContent = c.cookieblocked || 0;
     $("tr-c-allow").textContent = c.allowed || 0;
-    siteRow("tr", st.host, st.siteEnabled);
+    siteRow("tr", st.host, st.siteEnabled, null, st.paused);
     $("tr-learned").textContent = `Appris : ${st.learned || 0}`;
 
     const ul = $("tr-list");
@@ -1103,12 +1154,12 @@
     $("ck-sub").textContent =
       `${st.total || 0} bandeau${st.total > 1 ? "x" : ""} refusé${st.total > 1 ? "s" : ""}` +
       (st.hostCount > 0 ? ` · dont ${st.hostCount} sur ce site` : "");
-    siteRow("ck", st.host, st.siteEnabled, st.excludedBy);
+    siteRow("ck", st.host, st.siteEnabled, st.excludedBy, st.paused);
     const h = st.handledOnTab;
     $("ck-handled").textContent = h
       ? `Bandeau ${h.cmp ? h.cmp + " " : ""}${CK_METHOD[h.method] || "refusé"}`
       : "Aucun bandeau détecté sur cette page";
-    $("ck-retry").disabled = !st.supported || !st.enabled || !st.siteEnabled;
+    $("ck-retry").disabled = !st.supported || !st.enabled || !st.siteEnabled || !!st.paused;
     exList("ck-ex", st.excluded || [], (entry) => ask({ type: "ck-remove", entry }).then(loadCookies));
   }
 
@@ -1131,7 +1182,7 @@
     lcHost = st.host;
     setOn("links", "lc", st.enabled);
     $("lc-total").textContent = st.total || 0;
-    siteRow("lc", st.host, st.siteEnabled, st.excludedBy);
+    siteRow("lc", st.host, st.siteEnabled, st.excludedBy, st.paused);
     $("lc-copy").checked = !!st.copy;
     const box = $("lc-params");
     box.textContent = "";
@@ -1193,7 +1244,10 @@
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "sync") S.getSettings().then(renderDark);
+    if (area === "sync") {
+      if (changes.paused) renderPause();
+      S.getSettings().then(renderDark);
+    }
     if (area === "local" && changes.history) renderHistory();
   });
 
@@ -1201,6 +1255,8 @@
   loadTools();
   setFavicon();
   loadVideos();
+  await S.pausedReady;
+  renderPause();
   renderDark(await S.getSettings());
   await renderHistory();
   requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove("loading")));

@@ -127,6 +127,7 @@
     return {
       enabled: s.enabled,
       siteEnabled: !!host && !S.matchExcluded(host, s.excluded),
+      paused: !!host && S.isPaused(host, await S.getPaused()),
       excludedBy: host ? S.matchExcluded(host, s.excluded) : null,
       excluded: s.excluded,
       host,

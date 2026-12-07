@@ -14,6 +14,8 @@
 
 Twilight réunit sept outils **indépendants** dans un seul popup à onglets (Thème · Pubs · Traceurs · Cookies · Liens · Vidéos · Pipette), compact et sans défilement. Les onglets n'affichent qu'une icône : le nom apparaît au survol.
 
+**Pause sur ce site** : le bouton « Actif / En pause » en haut du popup coupe **tous** les outils sur le site courant (et ses sous-domaines) d'un seul clic, jusqu'à ce que vous recliquiez. Les exceptions propres à chaque outil ne sont pas touchées ; « Recharger » dans la notification applique tout à la page. Badge `OFF` sur l'icône pendant la pause.
+
 | | Outil | Raccourci |
 |---|---|---|
 | 🌙 | **Thème sombre** : recolore les sites, désactivable par site | `Alt+Shift+D` |

@@ -102,6 +102,10 @@
     return null;
   }
 
+  /** Twilight paused on this site ("Pause sur ce site", shared sync list). */
+  const isPaused = (host) => !!(g.TwilightSettings && g.TwilightSettings.isPaused(clean(host)));
+  const siteOff = (host) => !!disabledEntry(host) || isPaused(host);
+
   /* ---------- Effective state ---------- */
 
   let effCache = new Map();
@@ -162,7 +166,7 @@
     if (!st.enabled || !reqHost || !initiatorHost) return false;
     if (base(reqHost) === base(initiatorHost)) return false;
     if (sameOwner(base(reqHost), base(initiatorHost))) return false;
-    if (disabledEntry(initiatorHost)) return false;
+    if (siteOff(initiatorHost)) return false;
     return eff(reqHost) === "block";
   }
 
@@ -271,7 +275,7 @@
   /* ---------- Learning ---------- */
 
   function record(reqHost, fpHost, reason) {
-    if (!st.enabled) return;
+    if (!st.enabled || siteOff(fpHost)) return;
     const b = base(reqHost);
     const site = base(fpHost);
     if (!b || !site || !DOMAIN_RE.test(b)) return;
@@ -508,7 +512,8 @@
 
     const rules = [];
     let id = ID_MIN;
-    const disabled = st.disabled.filter((h) => DOMAIN_RE.test(h));
+    const paused = g.TwilightSettings ? g.TwilightSettings.pausedList() : [];
+    const disabled = [...new Set([...st.disabled, ...paused])].filter((h) => DOMAIN_RE.test(h));
     const add = (priority, action, domains, excluded, groupKey) => {
       if (!domains.length) return;
       const set = new Set(domains);
@@ -577,6 +582,7 @@
 
   async function init() {
     await PSL.ready;
+    if (g.TwilightSettings) await g.TwilightSettings.pausedReady;
     try {
       const y = await loadJson("src/trackers/yellowlist.json");
       yellow = new Set(y.domains || []);
@@ -611,6 +617,14 @@
   }
 
   ready = init().catch((e) => console.warn("Twilight trackers: init", e));
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "sync" || !changes.paused) return;
+    Promise.resolve(ready).then(() => {
+      invalidate();
+      scheduleRebuild();
+    });
+  });
 
   /* ---------- Popup API ---------- */
 
@@ -655,6 +669,7 @@
     return {
       enabled: st.enabled,
       siteEnabled: !host || !disabledEntry(host),
+      paused: !!host && isPaused(host),
       host: clean(host) || null,
       domains,
       counts,

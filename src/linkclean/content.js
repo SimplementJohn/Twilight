@@ -11,10 +11,13 @@
   if (!C || !globalThis.chrome || !chrome.storage) return;
 
   let settings = { enabled: true, copy: true, excluded: [] };
+  const S = globalThis.TwilightSettings;
   let pageHost = "";
   try {
     pageHost = C.hostOf(location.hostname);
   } catch (e) {}
+  const topHost = S ? S.topHost() || pageHost : pageHost;
+  const paused = () => !!(S && (S.isPaused(topHost) || S.isPaused(pageHost)));
 
   function apply(v) {
     const s = v && typeof v === "object" ? v : {};
@@ -56,7 +59,7 @@
     "copy",
     (e) => {
       if (!settings.enabled || !settings.copy || !e.clipboardData) return;
-      if (C.matchExcluded(pageHost, settings.excluded)) return;
+      if (C.matchExcluded(pageHost, settings.excluded) || paused()) return;
       const r = cleaned(selectedText());
       if (!r) return;
       e.clipboardData.setData("text/plain", r.url);

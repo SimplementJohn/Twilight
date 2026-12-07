@@ -11,6 +11,10 @@
   const sent = new Set();
 
   const siteUrl = globalThis.TwilightVideoSites.siteUrl; // src/shared/video-sites.js
+  const S = globalThis.TwilightSettings;
+  const TOP_HOST = S ? S.topHost() : "";
+  /** "Pause sur ce site": no detection at all. */
+  const paused = () => !!(S && S.isPaused(TOP_HOST));
 
   const sentSites = new Set();
   let blobReported = false;
@@ -76,7 +80,7 @@
   }
 
   function scan() {
-    if (orphaned()) return;
+    if (orphaned() || paused()) return;
     const urls = [];
     document.querySelectorAll("video, video source, audio[src$='.m3u8']").forEach((el) => {
       for (const u of [el.currentSrc, el.src, el.getAttribute && el.getAttribute("src")]) if (u) urls.push(u);
@@ -152,8 +156,16 @@
       window.addEventListener("popstate", watchNavigation);
     }
   }
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
-  else boot();
+  const go = () => (S ? S.pausedReady : Promise.resolve()).then(boot, boot);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", go, { once: true });
+  else go();
+
+  // Resumed: report again from scratch (the background dropped this page's items when paused).
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "sync" || !changes.paused || paused() || orphaned()) return;
+    resetScan();
+    scan();
+  });
 
   /* ---------- Target mode (every frame) ---------- */
 
@@ -430,7 +442,7 @@
   chrome.runtime.onMessage.addListener((msg) => {
     if (!msg) return;
     if (msg.type === "tv-update" && TOP) {
-      items = msg.items || [];
+      items = paused() ? [] : msg.items || [];
       if (!msg.alert && !open) {
         if (pill) pill.host.remove();
         pill = null;
