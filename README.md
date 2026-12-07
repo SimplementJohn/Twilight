@@ -24,7 +24,7 @@ Twilight réunit sept outils **indépendants** dans un seul popup à onglets (Th
 | 🍪 | **Refus des cookies** : refuse automatiquement les bandeaux de consentement | — |
 | 🔗 | **Liens propres** : retire les paramètres de pistage des URL (utm_*, fbclid…) | — |
 | 🎬 | **Vidéos** : détecte et télécharge en MP4 (YouTube compris), vitesse par site, PiP, anti-autoplay, SponsorBlock | `Alt+Shift+P` (PiP) |
-| 💧 | **Pipette écran** : n'importe quel pixel du PC, copie le hexa | `Alt+Shift+X` |
+| 💧 | **Pipette écran** : n'importe quel pixel du PC, HEX / RGB / HSL / OKLCH, contraste WCAG, couleurs de la page | `Alt+Shift+X` |
 
 Palette :
 
@@ -131,6 +131,9 @@ Désinstallation : `pwsh companion/install.ps1 -Uninstall`.
 - Bouton **Choisir à l'écran** du popup : la pipette système s'ouvre directement, sur **tout le PC** (hors navigateur compris). Le hexa est copié dans le presse-papier.
 - `Alt+Shift+X` ouvre le popup, bouton prêt : `Entrée` lance la pipette (le navigateur exige un clic ou une touche).
 - Historique des 16 dernières couleurs, clic pour recopier.
+- **Formats** : la couleur choisie s'affiche en HEX, RGB, HSL et OKLCH ; clic sur un format pour le copier.
+- **Contraste WCAG** entre la couleur choisie et la précédente (ratio + AA, AAA, grand texte). Cliquez deux pastilles pour comparer.
+- **Couleurs de la page** (bouton palette) : ajoute à l'historique les 6 couleurs dominantes de l'onglet, telles qu'affichées (thème Twilight compris). Fonctionne aussi sur Firefox.
 
 > Pipette système = API EyeDropper : Chrome et Edge uniquement (pas Firefox).
 
@@ -163,7 +166,7 @@ manifest.json
 icons/                  icônes PNG (générées depuis assets/logo.svg)
 assets/logo.svg         logo maître
 src/background.js       badge, raccourcis, proxy CSS, rapports de sites
-src/shared/             réglages, presse-papier / historique
+src/shared/             réglages (+ pause par site), presse-papier / historique, colorfmt (formats, contraste, palette)
 src/dark/               thème sombre (color, rewriter, sites = correctifs par site, main)
 src/adblock/            bloqueur de pub : bg, content (cosmétique, sélecteur), rulesets/ + cosmetic/ générés
 src/trackers/           anti-traceurs : bg (apprentissage + règles), psl (Public Suffix List), seed / yellowlist

@@ -872,8 +872,37 @@
       hex = "#" + [m[1], m[2], m[3]].map((v) => (+v).toString(16).padStart(2, "0")).join("");
     }
     hex = hex.toUpperCase();
+    if (selHex !== hex) refHex = selHex;
+    selHex = hex;
     await T.pushHistory(hex);
     await copyHex(hex);
+  });
+
+  /* Dominant colours of the visible tab (as displayed, Twilight theme included) -> history. */
+  const pageBtn = $("pick-page");
+  pageBtn.disabled = !host;
+  pageBtn.addEventListener("click", async () => {
+    pageBtn.disabled = true;
+    pageBtn.classList.add("busy");
+    try {
+      const shot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+      const bmp = await createImageBitmap(await (await fetch(shot)).blob());
+      const w = Math.min(240, bmp.width);
+      const h = Math.max(1, Math.round((bmp.height * w) / bmp.width));
+      const ctx = new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(bmp, 0, 0, w, h);
+      const colors = F.palette(ctx.getImageData(0, 0, w, h).data, 6);
+      if (!colors.length) throw new Error("no colour");
+      const history = await T.getHistory();
+      selHex = colors[0];
+      refHex = colors[1] || null;
+      await chrome.storage.local.set({ history: [...colors, ...history.filter((x) => !colors.includes(x))].slice(0, 16), last: colors[0] });
+      toast(`${colors.length} couleurs de la page ajoutées`, colors[0]);
+    } catch (e) {
+      toast("Capture impossible sur cette page", "#7D7D7D");
+    }
+    pageBtn.classList.remove("busy");
+    pageBtn.disabled = !host;
   });
 
   let openedByShortcut = false;
@@ -889,6 +918,11 @@
       $("pick-sub").classList.add("hint");
     }
   } catch (e) {}
+
+  async function copyText(text, color) {
+    const ok = await T.copy(text);
+    toast(ok ? `${text} copié` : "Copie impossible", color);
+  }
 
   async function copyHex(hex, el) {
     const ok = await T.copy(hex);
@@ -915,12 +949,73 @@
       b.style.setProperty("--n", n);
       b.dataset.hex = hex;
       b.title = "";
-      b.addEventListener("click", () => copyHex(hex, b));
+      b.addEventListener("click", () => {
+        if (selHex !== hex) refHex = selHex;
+        selHex = hex;
+        renderDetail(shownHistory);
+        copyHex(hex, b);
+      });
       box.append(b);
     });
     $("history-empty").hidden = history.length > 0;
     $("clear").hidden = history.length === 0;
     first = false;
+    renderDetail(history);
+  }
+
+  /* Selected colour (last clicked / picked) in every format + WCAG contrast with the previous one. */
+  const F = globalThis.TwilightColorFmt;
+  let selHex = null;
+  let refHex = null;
+
+  function renderDetail(history) {
+    history = history || [];
+    if (selHex && !history.includes(selHex)) selHex = null;
+    if (!selHex) selHex = history[0] || null;
+    if (refHex && (!history.includes(refHex) || refHex === selHex)) refHex = null;
+    if (!refHex) refHex = history.find((h) => h !== selHex) || null;
+    for (const s of $("swatches").children) {
+      s.classList.toggle("sel", s.dataset.hex === selHex);
+      s.classList.toggle("ref", s.dataset.hex === refHex);
+    }
+    $("c-detail").hidden = !selHex || !F;
+    if (!selHex || !F) return;
+    const f = F.formats(selHex);
+    const box = $("c-formats");
+    box.textContent = "";
+    for (const [k, label] of [["hex", "HEX"], ["rgb", "RGB"], ["hsl", "HSL"], ["oklch", "OKLCH"]]) {
+      const b = document.createElement("button");
+      b.className = "fmt";
+      b.title = `Copier ${f[k]}`;
+      const l = document.createElement("b");
+      l.textContent = label;
+      const v = document.createElement("span");
+      v.textContent = f[k];
+      b.append(l, v);
+      b.addEventListener("click", () => copyText(f[k], selHex));
+      box.append(b);
+    }
+    $("c-a").style.background = selHex;
+    $("c-b").hidden = !refHex;
+    $("c-b").style.background = refHex || "";
+    const r = refHex ? F.contrast(selHex, refHex) : null;
+    $("c-ratio").textContent = r ? `${r.toFixed(2).replace(".", ",")}:1` : "Contraste : 2 couleurs requises";
+    const badges = $("c-badges");
+    badges.textContent = "";
+    if (r) {
+      const lv = F.levels(r);
+      for (const [txt, ok, tip] of [
+        ["AA", lv.aa, "Texte normal : 4,5:1 minimum"],
+        ["AAA", lv.aaa, "Texte normal : 7:1 minimum"],
+        ["Grand", lv.large, "Grand texte (AA) : 3:1 minimum"],
+      ]) {
+        const s = document.createElement("span");
+        s.className = "wb" + (ok ? " ok" : "");
+        s.textContent = txt;
+        s.title = `${tip} : ${ok ? "réussi" : "échoué"}`;
+        badges.append(s);
+      }
+    }
   }
   let first = true;
 

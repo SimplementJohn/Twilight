@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Twilight",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvihvcGOOC2lCMBHRbytJlsuAhwoQWMYdEvLlQS/Uu4dcircRJJgWJHjQAyRCXRXehoQ9uxPLoTpmxfViqyFWy0MB7OJ48D5exYagUMx0ZaPPBYhOXldlLgoTUvzrdogeEoWM0TjZjfAXb1YM+HbZjAs+MNmYWZKyBPaLbRd0i26mZ3Lkvsr+mvH9Pkw+Lc7srzuQeQaLaXqGgYKXSa0Nf2RBEv7a1dUAkXqtV/d/4Hl95lKppFEIF8UrU0ydWeOA33jCfyQVVsDfzZBJJK0as78xnj+nLhAjncCZUZe3NJNkzPPgWOuY0zrT0Qbp/qU/UxkPGpffEUhgOeC5oVBHuQIDAQAB",
   "description": "Thème sombre, bloqueur de pub, anti-traceurs, refus des cookies, liens propres, pipette écran et téléchargeur de vidéos.",
   "icons": {
