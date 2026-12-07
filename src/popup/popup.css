@@ -10,7 +10,7 @@
   --accent-soft: rgba(217, 119, 87, .14);
   --ease: cubic-bezier(.2, .8, .2, 1);
   --spring: cubic-bezier(.34, 1.56, .64, 1);
-  --panel-h: 318px;
+  --panel-h: 345px;
   color-scheme: dark;
 }
 
@@ -20,7 +20,7 @@ html, body { overflow: hidden; }
 body {
   width: 344px;
   margin: 0;
-  padding: 12px 14px 10px;
+  padding: 12px 14px 12px;
   background: var(--bg);
   color: var(--text);
   font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -478,8 +478,15 @@ kbd:empty { display: none; }
   animation: pop .3s var(--spring);
 }
 
-/* ---------- Footer ---------- */
-.footer { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; color: var(--muted); font-size: 11px; padding: 0 2px; }
+/* ---------- Bottom bar: every panel ends with one, same look as the folds ---------- */
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; padding: 6px 12px; flex: none; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--muted); font-size: 12px; }
+.bar .link { font-size: 12px; }
+.bar-stack { flex-direction: column; align-items: stretch; justify-content: center; gap: 3px; }
+.bar-stack .opt { padding: 0; }
+.bar-stack .companion-state { padding: 0; }
+.picker-foot { margin-top: auto; }
+/* theme: the folds sit at the bottom like the other panels' bars */
+.dark-body > #excluded { margin-top: auto; }
 .link { background: none; border: 0; padding: 0; color: var(--muted); cursor: pointer; font-size: 11px; text-decoration: underline; text-underline-offset: 2px; }
 .link:hover { color: var(--text); }
 .hint { color: var(--muted); font-size: 11px; text-align: center; margin: 4px 0 0; }
@@ -560,7 +567,6 @@ body.loading *, body.loading *::before, body.loading *::after { transition: none
 .list.opts li { padding: 3px 0; }
 .list.opts .opt { width: 100%; padding: 0; color: var(--text); }
 .fold-inner > .opt { padding: 5px 0 0; border-top: 1px solid var(--border); color: var(--text); }
-.credit { margin: 0; color: #5f5f5f; font-size: 10px; text-align: center; }
 .empty.center { flex: 1; display: grid; place-items: center; margin: 0; }
 
 /* Trackers */
@@ -583,7 +589,6 @@ body.loading *, body.loading *::before, body.loading *::after { transition: none
 .seg .seg-block.on { background: rgba(224, 108, 108, .2); color: #E06C6C; }
 .seg .seg-cookieblock.on { background: rgba(224, 176, 78, .2); color: #E0B04E; }
 .seg .seg-allow.on { background: rgba(125, 190, 125, .18); color: #7DBE7D; }
-.tool-foot { display: flex; justify-content: space-between; align-items: center; padding: 0 2px; color: var(--muted); font-size: 11px; flex: none; }
 .link.armed { color: var(--accent); }
 
 /* Cookies / links cards */

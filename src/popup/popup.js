@@ -934,7 +934,7 @@
 
     const ul = $("ab-recent");
     ul.textContent = "";
-    for (const r of (st.recent || []).slice(0, 4)) {
+    for (const r of (st.recent || []).slice(0, 50)) { // all kept by the worker (MAX_RECENT); the list scrolls
       const li = document.createElement("li");
       const h = document.createElement("span");
       h.textContent = r.host;
@@ -1179,13 +1179,14 @@
     for (const c of await chrome.commands.getAll()) {
       const key = c.shortcut || "";
       if (c.name === "pick-screen") $("k-screen").textContent = key;
-      if (c.name === "toggle-site") $("k-dark").textContent = key ? `${key} · thème sur ce site` : "";
+      if (c.name === "toggle-site" && key) $("site").closest("label").title = `Actif sur ce site (${key})`;
     }
   } catch (e) {}
 
   $("shortcuts").addEventListener("click", () => {
     if (T.isFirefox) {
-      $("ff-hint").hidden = false;
+      $("shortcuts-label").textContent = "about:addons → ⚙ → Gérer les raccourcis";
+      $("shortcuts").hidden = true;
       return;
     }
     chrome.tabs.create({ url: T.isEdge ? "edge://extensions/shortcuts" : "chrome://extensions/shortcuts" });

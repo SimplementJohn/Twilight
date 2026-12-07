@@ -133,11 +133,10 @@
           <p class="empty" id="ab-recent-empty">Rien de bloqué sur cette page.</p>
         </div>
         <div class="fold" id="ab-lists">
-          <button class="fold-head" aria-expanded="false"><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span>Listes de filtres</span><span class="count" id="ab-lists-count">0</span></button>
+          <button class="fold-head" aria-expanded="false" title="EasyList, Liste FR, EasyPrivacy (CC BY-SA 3.0)"><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span>Listes de filtres</span><span class="count" id="ab-lists-count">0</span></button>
           <div class="fold-body"><div class="fold-inner"><ul class="list opts" id="ab-lists-ul"></ul>
               <label class="opt"><span>Masquage d'éléments</span><span class="switch small"><input type="checkbox" id="ab-cosmetic"><span class="track"><span class="knob"></span></span></span></label></div></div>
         </div>
-        <p class="credit">EasyList, Liste FR, EasyPrivacy (CC BY-SA 3.0)</p>
       </div>
     </section>
 
@@ -158,7 +157,7 @@
       </div>
         <ul class="tr-list" id="tr-list"></ul>
         <p class="empty center" id="tr-empty">Aucun domaine tiers vu sur cette page.</p>
-        <div class="tool-foot"><span id="tr-learned">Appris : 0</span><button class="link" id="tr-reset">Réinitialiser</button></div>
+        <div class="bar"><span id="tr-learned">Appris : 0</span><button class="link" id="tr-reset">Réinitialiser</button></div>
       </div>
     </section>
 
@@ -243,7 +242,7 @@
         <span id="v-empty-text">Aucune vidéo détectée sur cette page.</span>
       </div>
 
-      <div class="panel-foot">
+      <div class="panel-foot bar bar-stack">
         <label class="opt">
           <span>Alerte quand une vidéo est détectée</span>
           <span class="switch small"><input type="checkbox" id="v-alert"><span class="track"><span class="knob"></span></span></span>
@@ -273,14 +272,14 @@
         <div id="swatches" class="swatches"></div>
         <p id="history-empty" class="empty">Les couleurs choisies apparaîtront ici.</p>
       </div>
+
+      <div class="bar picker-foot">
+        <span id="shortcuts-label">Raccourcis clavier</span>
+        <button id="shortcuts" class="link">Modifier</button>
+      </div>
     </section>
   </main>
 
-  <footer class="footer">
-    <span id="k-dark"></span>
-    <button id="shortcuts" class="link">Raccourcis</button>
-  </footer>
-  <p id="ff-hint" class="hint" hidden>about:addons → ⚙ → Gérer les raccourcis des extensions</p>
 
   <div class="toast" id="toast"><span class="toast-dot" id="toast-dot"></span><span id="toast-text"></span></div>
 

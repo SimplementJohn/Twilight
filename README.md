@@ -141,7 +141,7 @@ Tous modifiables :
 - Edge : `edge://extensions/shortcuts`
 - Firefox : `about:addons` → ⚙ → **Gérer les raccourcis des extensions**
 
-Le lien **Raccourcis** du popup ouvre directement la bonne page.
+Le lien **Modifier** (onglet Pipette, barre « Raccourcis clavier ») ouvre directement la bonne page. Le raccourci du thème est rappelé au survol de l'interrupteur du site.
 
 ## Structure
 
