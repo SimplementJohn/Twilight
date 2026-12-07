@@ -67,6 +67,121 @@ export function asciiHost(h) {
 
 const isAscii = (s) => !/[^\x20-\x7e]/.test(s);
 
+/* Chrome compiles regexFilter with RE2 under a 2 KB memory cap and skips (with a warning
+ * on chrome://extensions) any rule past it. Calibrated with isRegexSupported (Edge 158)
+ * on ~430 regexes: refused from an estimated 117 instructions, some accepted up to 118;
+ * keep a margin. Counted repetitions are the culprits: RE2 unrolls x{n,m} into m copies. */
+const RE2_MAX_INST = 112;
+
+/** Byte ranges of a class body (case folded: a letter range counts once for both cases). */
+function classRanges(body, negated) {
+  const set = new Uint8Array(256);
+  const add = (a, b) => { for (let c = a; c <= b; c++) set[c] = 1; };
+  const ESC = { d: [[48, 57]], w: [[48, 57], [65, 90], [95, 95], [97, 122]], s: [[9, 10], [12, 13], [32, 32]] };
+  let i = 0;
+  const next = () => {
+    let ch = body[i++];
+    if (ch === "\\") {
+      const e = body[i++];
+      if (ESC[e]) return { ranges: ESC[e] };
+      if (ESC[e.toLowerCase()]) { // \D \W \S
+        const neg = new Uint8Array(256).fill(1);
+        for (const [a, b] of ESC[e.toLowerCase()]) for (let c = a; c <= b; c++) neg[c] = 0;
+        const out = [];
+        for (let c = 0; c < 256; c++) if (neg[c]) out.push([c, c]);
+        return { ranges: out };
+      }
+      ch = { n: "\n", t: "\t", r: "\r", f: "\f", v: "\v" }[e] || e;
+    }
+    return { code: ch.charCodeAt(0) };
+  };
+  while (i < body.length) {
+    const a = next();
+    if (a.ranges) { for (const [x, y] of a.ranges) add(x, y); continue; }
+    if (body[i] === "-" && i + 1 < body.length) {
+      i++;
+      const b = next();
+      if (b.ranges) { add(a.code, a.code); add(45, 45); for (const [x, y] of b.ranges) add(x, y); }
+      else add(a.code, b.code);
+    } else add(a.code, a.code);
+  }
+  if (negated) for (let c = 0; c < 256; c++) set[c] ^= 1;
+  for (let c = 65; c <= 90; c++) if (set[c]) { set[c + 32] = 1; set[c] = 0; } // fold A-Z onto a-z
+  let n = 0;
+  for (let c = 0; c < 256; c++) if (set[c] && (c === 0 || !set[c - 1])) n++;
+  return Math.max(n, 1);
+}
+
+/** Estimated RE2 instruction count of a regexFilter (Infinity when it cannot be parsed). */
+export function regexCost(re) {
+  let i = 0;
+  const atomCost = (ranges) => 2 * ranges - 1;
+  function alt() {
+    let total = seq(), branches = 1;
+    while (re[i] === "|") { i++; total += seq(); branches++; }
+    return total + branches - 1;
+  }
+  function seq() {
+    let total = 0;
+    while (i < re.length && re[i] !== "|" && re[i] !== ")") {
+      let c = atom();
+      // quantifiers
+      for (;;) {
+        const q = re[i];
+        if (q === "*" || q === "+" || q === "?") { i++; c += 1; }
+        else if (q === "{") {
+          const m = /^\{(\d+)(,(\d*))?\}/.exec(re.slice(i));
+          if (!m) break;
+          i += m[0].length;
+          const n = +m[1];
+          if (!m[2]) c = n * c;
+          else if (m[3] === "") c = Math.max(n, 1) * c + 1;
+          else c = +m[3] * c + (+m[3] - n);
+        } else break;
+        if (re[i] === "?") i++; // lazy
+      }
+      total += c;
+    }
+    return total;
+  }
+  function atom() {
+    const ch = re[i++];
+    if (ch === "(") {
+      if (re[i] === "?") { i++; if (re[i] === ":") i++; else throw 0; }
+      const c = alt();
+      if (re[i++] !== ")") throw 0;
+      return c;
+    }
+    if (ch === "[") {
+      let negated = false;
+      if (re[i] === "^") { negated = true; i++; }
+      let j = i;
+      if (re[j] === "]") j++;
+      while (j < re.length && re[j] !== "]") j += re[j] === "\\" ? 2 : 1;
+      if (j >= re.length) throw 0;
+      const body = re.slice(i, j);
+      i = j + 1;
+      return atomCost(classRanges(body, negated));
+    }
+    if (ch === ".") return atomCost(2); // [^\n]
+    if (ch === "^" || ch === "$") return 1;
+    if (ch === "\\") {
+      const e = re[i++];
+      if (e === "b" || e === "B") return 1;
+      if ("dwsDWS".includes(e)) return atomCost(classRanges("\\" + e, false));
+      return 1;
+    }
+    return 1;
+  }
+  try {
+    const c = alt();
+    if (i !== re.length) return Infinity;
+    return c + 2; // match + unanchored loop
+  } catch {
+    return Infinity;
+  }
+}
+
 /** Split "pattern$options" (options validated loosely so "$" in a regex is not taken). */
 function splitOptions(text) {
   const i = text.lastIndexOf("$");
@@ -229,6 +344,7 @@ export function parseNetwork(line, stats = {}) {
     } catch (e) {
       return bump("regex-invalid"), null;
     }
+    if (regexCost(regex) > RE2_MAX_INST) return bump("regex-too-big"), null;
   } else {
     const hm = /^\|\|([a-z0-9.\-\u0080-￿]+)\^\|?$/i.exec(p);
     if (hm && !cond.isUrlFilterCaseSensitive) host = asciiHost(hm[1]);

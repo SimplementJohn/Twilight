@@ -130,9 +130,10 @@ Désinstallation : `pwsh companion/install.ps1 -Uninstall`.
 3. **Charger l'extension non empaquetée** → choisir le dossier du repo.
 
 **Firefox** (121+)
-1. Ouvrir `about:debugging#/runtime/this-firefox`.
-2. **Charger un module complémentaire temporaire** → choisir `manifest.json`.
-3. Si le popup le demande, cliquer **Autoriser l'accès aux sites**.
+1. Générer le paquet Firefox : `node scripts/build-firefox.mjs` (crée `dist/firefox/`, à refaire après chaque mise à jour).
+2. Ouvrir `about:debugging#/runtime/this-firefox`.
+3. **Charger un module complémentaire temporaire** → choisir `dist/firefox/manifest.json`.
+4. Si le popup le demande, cliquer **Autoriser l'accès aux sites**.
 
 ## Raccourcis clavier
 

@@ -19,3 +19,6 @@ desktop.ini
 # Chrome-generated DNR index (unpacked load)
 _metadata/
 *.pem
+
+# Firefox package (node scripts/build-firefox.mjs)
+dist/

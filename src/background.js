@@ -1,21 +1,36 @@
 /* Twilight — background (service worker on Chrome/Edge, event page on Firefox).
  * Dark theme: badge, shortcut, cross-origin CSS proxy. Picker shortcut. Video downloader: src/video/bg.js. */
+
+// Also read by scripts/build-firefox.mjs to write background.scripts of dist/firefox.
+const BG_SCRIPTS = [
+  "shared/settings.js",
+  "shared/video-sites.js",
+  "video/hls.js",
+  "video/companion.js",
+  "video/bg.js",
+  "adblock/bg.js",
+  "trackers/psl.js",
+  "trackers/bg.js",
+  "linkclean/params.js",
+  "linkclean/clean.js",
+  "linkclean/bg.js",
+  "cookies/bg.js",
+];
+
 if (typeof importScripts === "function" && typeof TwilightSettings === "undefined") {
-  // Chrome service worker. Firefox loads the same files through manifest background.scripts.
-  importScripts(
-    "shared/settings.js",
-    "shared/video-sites.js",
-    "video/hls.js",
-    "video/companion.js",
-    "video/bg.js",
-    "adblock/bg.js",
-    "trackers/psl.js",
-    "trackers/bg.js",
-    "linkclean/params.js",
-    "linkclean/clean.js",
-    "linkclean/bg.js",
-    "cookies/bg.js"
-  );
+  // Chrome service worker. Firefox loads the same files through background.scripts (dist/firefox).
+  // A read can fail transiently (unpacked folder on a network share, files being rewritten):
+  // retry each file so one failed fetch does not kill the whole worker.
+  for (const f of BG_SCRIPTS) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        importScripts(f);
+        break;
+      } catch (e) {
+        if (attempt >= 3) throw e;
+      }
+    }
+  }
 }
 
 const S = globalThis.TwilightSettings;

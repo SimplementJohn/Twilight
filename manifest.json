@@ -20,23 +20,7 @@
     }
   },
   "background": {
-    "service_worker": "src/background.js",
-    "scripts": [
-      "src/shared/settings.js",
-      "src/vendor/mux.min.js",
-      "src/video/hls.js",
-      "src/shared/video-sites.js",
-      "src/video/companion.js",
-      "src/video/bg.js",
-      "src/adblock/bg.js",
-      "src/trackers/psl.js",
-      "src/trackers/bg.js",
-      "src/linkclean/params.js",
-      "src/linkclean/clean.js",
-      "src/linkclean/bg.js",
-      "src/cookies/bg.js",
-      "src/background.js"
-    ]
+    "service_worker": "src/background.js"
   },
   "permissions": [
     "storage",
