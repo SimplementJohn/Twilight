@@ -70,7 +70,9 @@
         "src/dark/sites.js",
         "src/dark/main.js",
         "src/shared/video-sites.js",
-        "src/video/detect.js"
+        "src/video/detect.js",
+        "src/video/play.js",
+        "src/video/sponsor.js"
       ],
       "run_at": "document_start",
       "all_frames": true
@@ -124,6 +126,12 @@
         "default": "Alt+Shift+X"
       },
       "description": "Pipette sur tout l'écran (ouvre le popup, Entrée pour lancer)"
+    },
+    "pip": {
+      "suggested_key": {
+        "default": "Alt+Shift+P"
+      },
+      "description": "Vidéo : image dans l'image (activer / quitter)"
     }
   },
   "browser_specific_settings": {

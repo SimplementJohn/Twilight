@@ -23,7 +23,7 @@ Twilight réunit sept outils **indépendants** dans un seul popup à onglets (Th
 | 👁️ | **Anti-traceurs** : apprend quels domaines tiers pistent d'un site à l'autre et les bloque | — |
 | 🍪 | **Refus des cookies** : refuse automatiquement les bandeaux de consentement | — |
 | 🔗 | **Liens propres** : retire les paramètres de pistage des URL (utm_*, fbclid…) | — |
-| 🎬 | **Vidéos** : détecte les vidéos de la page (YouTube compris) et les télécharge en MP4 | — |
+| 🎬 | **Vidéos** : détecte et télécharge en MP4 (YouTube compris), vitesse par site, PiP, anti-autoplay, SponsorBlock | `Alt+Shift+P` (PiP) |
 | 💧 | **Pipette écran** : n'importe quel pixel du PC, copie le hexa | `Alt+Shift+X` |
 
 Palette :
@@ -104,6 +104,12 @@ problème). Donne ce dossier à Claude : il corrige le moteur ou ajoute un corre
   - **YouTube, Vimeo, Dailymotion, X, TikTok, Instagram, Twitch, Reddit, Facebook, Bilibili…** via le **compagnon yt-dlp** (ci-dessous) : choix de la qualité, MP4 H.264 + AAC, enregistré dans Téléchargements.
 - **Non pris en charge** : contenus protégés par **DRM** (Netflix, Disney+…), impossible et non contourné.
 
+**Lecture** (onglet Vidéos)
+- **Vitesse par site** : 1× / 1,25× / 1,5× / 2×, mémorisée pour le site et appliquée à chaque nouvelle vidéo (une vitesse choisie ensuite dans le lecteur du site est respectée).
+- **Image dans l'image** : bouton PiP ou `Alt+Shift+P` (la plus grande vidéo en lecture ; recliquer pour quitter). Chrome / Edge ; Firefox a son propre bouton PiP sur les vidéos.
+- **Bloquer la lecture automatique** : une vidéo qui démarre sans clic ni touche de votre part est mise en pause (les fonds vidéo muets en boucle sont laissés).
+- **Sauter les sponsors YouTube** (désactivé par défaut) : segments « sponsor », « autopromo » et « rappel d'abonnement » de la base publique [SponsorBlock](https://sponsor.ajay.app). Seul un préfixe de 4 caractères du hachage de l'ID de la vidéo est envoyé.
+
 ### Compagnon yt-dlp (YouTube et sites de streaming)
 
 Ces sites découpent et signent leurs flux : une extension seule ne peut pas les assembler. Twilight délègue à
@@ -163,7 +169,7 @@ src/adblock/            bloqueur de pub : bg, content (cosmétique, sélecteur),
 src/trackers/           anti-traceurs : bg (apprentissage + règles), psl (Public Suffix List), seed / yellowlist
 src/cookies/            refus des cookies : rules (plateformes connues), content, bg
 src/linkclean/          liens propres : params (liste), clean, content (copie), bg (règles)
-src/video/              vidéos : detect (page), bg (réseau + téléchargements), hls (assemblage MP4), companion (yt-dlp), offscreen
+src/video/              vidéos : detect (page), play (vitesse, autoplay), sponsor (SponsorBlock), pip, bg (réseau + téléchargements), hls (assemblage MP4), companion (yt-dlp), offscreen
 companion/              compagnon natif Python (yt-dlp) + install.ps1
 src/vendor/mux.min.js   mux.js 7.1.1 (Apache-2.0), conversion MPEG-TS → MP4
 src/popup/              menu

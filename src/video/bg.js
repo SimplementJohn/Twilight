@@ -418,6 +418,58 @@
     }
   }
 
+  /* ---------- Picture-in-Picture (Alt+Shift+P): injected with the command's gesture ---------- */
+
+  chrome.commands.onCommand.addListener(async (command, tab) => {
+    if (command !== "pip") return;
+    if (!tab) [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || tab.id < 0) return;
+    chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["src/video/pip.js"] }).catch(() => {});
+  });
+
+  /* ---------- SponsorBlock (src/video/sponsor.js): k-anonymous lookup, cached per session ---------- */
+
+  const SB_API = "https://sponsor.ajay.app/api/skipSegments/";
+  const SB_CATEGORIES = ["sponsor", "selfpromo", "interaction"];
+  const SB_TTL = 3600 * 1000;
+  const sbMemo = new Map(); // id -> {at, segments}
+
+  async function sha256Hex(text) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  /** Skip segments [[start, end]] of a YouTube video; [] when none, when off or on error. */
+  async function sponsorSegments(id) {
+    if (!/^[\w-]{11}$/.test(String(id || ""))) return [];
+    const { videoPlay } = await chrome.storage.sync.get("videoPlay");
+    if (!(videoPlay && videoPlay.sponsor)) return [];
+    const hit = sbMemo.get(id);
+    if (hit && Date.now() - hit.at < SB_TTL) return hit.segments;
+    let segments = [];
+    try {
+      const prefix = (await sha256Hex(id)).slice(0, 4);
+      const url = SB_API + prefix + "?categories=" + encodeURIComponent(JSON.stringify(SB_CATEGORIES));
+      const res = await fetch(url, { credentials: "omit", cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        const video = Array.isArray(data) ? data.find((d) => d && d.videoID === id) : null;
+        segments = ((video && video.segments) || [])
+          .filter((s) => SB_CATEGORIES.includes(s.category) && (!s.actionType || s.actionType === "skip"))
+          .map((s) => s.segment)
+          .filter((s) => Array.isArray(s) && s.length === 2 && s[1] > s[0])
+          .sort((a, b) => a[0] - b[0]);
+      } else if (res.status !== 404) {
+        return []; // server trouble: try again next time
+      }
+    } catch (e) {
+      return [];
+    }
+    sbMemo.set(id, { at: Date.now(), segments });
+    if (sbMemo.size > 200) sbMemo.delete(sbMemo.keys().next().value);
+    return segments;
+  }
+
   /* ---------- Messages ---------- */
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -503,6 +555,9 @@
         notify(tabId);
         break;
       }
+      case "tv-sb": // sponsor.js asks for the segments of a YouTube video
+        sponsorSegments(msg.id).then((segments) => sendResponse({ segments }), () => sendResponse({ segments: [] }));
+        return true;
       case "tv-list":
         if (!tabs.has(tabId) && tabId >= 0) {
           // Worker restarted since the page loaded: ask every frame to report again.

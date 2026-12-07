@@ -340,6 +340,16 @@ body:not(.dark-on) .site-row.glow-grey::before { opacity: .25; }
 .chip-ghost:disabled { opacity: .5; cursor: default; }
 .chip-ghost svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 
+/* Playback strip: speed for the current site + Picture-in-Picture */
+.play-strip { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex: none; }
+.play-strip .label { font-size: 11px; color: var(--muted); }
+.seg.rate { margin-left: auto; }
+.seg.rate button { width: auto; padding: 0 7px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.seg.rate button.on { background: var(--accent-soft); color: var(--accent); }
+.seg.rate button:disabled { cursor: default; opacity: .45; }
+.chip-ghost.pip { padding: 3px 9px 3px 7px; font-size: 11.5px; }
+.chip-ghost.pip svg { width: 14px; height: 14px; }
+
 .banner {
   display: flex;
   flex-direction: column;

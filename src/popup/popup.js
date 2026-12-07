@@ -375,7 +375,7 @@
     renderPause();
     S.getSettings().then(renderDark).catch(() => {});
     loadTools();
-    if (tabHooks.videos) tabHooks.videos();
+    renderPlay();
     toast(next ? `Pause sur ${host}` : `Twilight repris sur ${host}`, next ? "#7D7D7D" : undefined, {
       label: "Recharger",
       fn: () => {
@@ -787,6 +787,61 @@
   const { videoAlert = true } = await chrome.storage.sync.get("videoAlert");
   $("v-alert").checked = videoAlert;
   $("v-alert").addEventListener("change", (e) => chrome.storage.sync.set({ videoAlert: e.target.checked }));
+
+  /* ----- Playback: speed per site (local videoRates), PiP, autoplay / sponsors (sync videoPlay) ----- */
+
+  let pipKey = "";
+
+  async function renderPlay() {
+    const { videoRates = {} } = await chrome.storage.local.get("videoRates");
+    const { videoPlay = {} } = await chrome.storage.sync.get("videoPlay");
+    const r = host ? +videoRates[host] || 1 : 1;
+    const off = !host || pausedHere;
+    for (const b of $("v-rate").children) {
+      b.classList.toggle("on", +b.dataset.rate === r);
+      b.disabled = off;
+    }
+    $("v-pip").disabled = off;
+    $("v-pip").hidden = !!T.isFirefox; // no PiP API: Firefox has its own PiP toggle on videos
+    $("v-autoplay").checked = !!videoPlay.blockAutoplay;
+    $("v-sponsor").checked = !!videoPlay.sponsor;
+  }
+
+  $("v-rate").addEventListener("click", async (e) => {
+    const b = e.target.closest("button[data-rate]");
+    if (!b || !host) return;
+    const { videoRates = {} } = await chrome.storage.local.get("videoRates");
+    const r = +b.dataset.rate;
+    delete videoRates[host]; // re-added last: the oldest sites go first past 200
+    if (r !== 1) videoRates[host] = r;
+    const keys = Object.keys(videoRates);
+    for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete videoRates[k];
+    await chrome.storage.local.set({ videoRates });
+    renderPlay();
+  });
+
+  $("v-pip").addEventListener("click", async () => {
+    let out = [];
+    try {
+      // Injected from the popup click itself: the request keeps the user's gesture.
+      const res = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["src/video/pip.js"] });
+      out = res.map((x) => x && x.result);
+    } catch (e) {
+      return toast("Impossible sur cette page", "#7D7D7D");
+    }
+    if (out.includes("ok")) window.close();
+    else if (out.includes("exit")) toast("Image dans l'image fermée");
+    else if (out.includes("denied")) toast(`Refusé ici : essayez ${pipKey || "le raccourci clavier"}`, "#7D7D7D");
+    else toast("Aucune vidéo sur cette page", "#7D7D7D");
+  });
+
+  async function setPlay(patch) {
+    const { videoPlay = {} } = await chrome.storage.sync.get("videoPlay");
+    await chrome.storage.sync.set({ videoPlay: { ...videoPlay, ...patch } }).catch(() => toast("Enregistrement impossible", "#e5484d"));
+    renderPlay();
+  }
+  $("v-autoplay").addEventListener("change", (e) => setPlay({ blockAutoplay: e.target.checked }));
+  $("v-sponsor").addEventListener("change", (e) => setPlay({ sponsor: e.target.checked }));
 
   /* ---------- Color picker ---------- */
 
@@ -1244,6 +1299,10 @@
     for (const c of await chrome.commands.getAll()) {
       const key = c.shortcut || "";
       if (c.name === "pick-screen") $("k-screen").textContent = key;
+      if (c.name === "pip" && key) {
+        pipKey = key;
+        $("v-pip").title = `Image dans l'image (${key})`;
+      }
       if (c.name === "toggle-site" && key) $("site").closest("label").title = `Actif sur ce site (${key})`;
     }
   } catch (e) {}
@@ -1271,6 +1330,7 @@
   loadVideos();
   await S.pausedReady;
   renderPause();
+  renderPlay();
   renderDark(await S.getSettings());
   await renderHistory();
   requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove("loading")));
