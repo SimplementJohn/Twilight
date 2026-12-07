@@ -378,6 +378,8 @@
     const host = hostOf(details.url);
     if (!host || details.tabId === undefined || details.tabId < 0) return;
     if (details.type === "main_frame") {
+      // A prerendered page is not the visible one: keep judging requests against the current page.
+      if (details.documentLifecycle === "prerender") return;
       tabs.set(details.tabId, newTab(host));
       saveTabs();
       notifyCount(details.tabId);
@@ -459,7 +461,10 @@
   }
 
   chrome.tabs.onRemoved.addListener((tabId) => {
-    if (tabs.delete(tabId)) saveTabs();
+    // Closing a tab can wake the worker: delete after the session restore, or the tab comes back.
+    Promise.resolve(ready).then(() => {
+      if (tabs.delete(tabId)) saveTabs();
+    });
   });
 
   /* ---------- DNR rules ---------- */
@@ -552,15 +557,15 @@
   async function rebuild(force) {
     const dnr = chrome.declarativeNetRequest;
     if (!dnr) return;
-    const addRules = buildRules();
-    const h = hash(JSON.stringify(addRules));
-    const existing = await dnr.getDynamicRules();
-    const ours = existing.filter((r) => r.id >= ID_MIN && r.id <= ID_MAX);
-    if (force !== true && chrome.storage.session) {
-      const prev = (await chrome.storage.session.get(HASH_KEY))[HASH_KEY];
-      if (prev === h && ours.length === addRules.length) return;
-    }
     try {
+      const addRules = buildRules();
+      const h = hash(JSON.stringify(addRules));
+      const existing = await dnr.getDynamicRules();
+      const ours = existing.filter((r) => r.id >= ID_MIN && r.id <= ID_MAX);
+      if (force !== true && chrome.storage.session) {
+        const prev = (await chrome.storage.session.get(HASH_KEY))[HASH_KEY];
+        if (prev === h && ours.length === addRules.length) return;
+      }
       await dnr.updateDynamicRules({ removeRuleIds: ours.map((r) => r.id), addRules });
       if (chrome.storage.session) await chrome.storage.session.set({ [HASH_KEY]: h });
     } catch (e) {
@@ -725,6 +730,8 @@
     blockedCount,
     onCount(fn) { countFns.add(fn); return () => countFns.delete(fn); },
     state,
+    /** Would our own rules block this request? (adblock uses it to avoid counting a block twice) */
+    wouldBlock: (reqHost, initiatorHost) => wouldBlock(reqHost, initiatorHost),
     // exposed for tests
     _t: { entropy, eff, buildRules, record, mergeSeed, wouldBlock, thirdParty, setDomain, setSite,
       setEnabled, get st() { return st; }, onRequest, cookieSignal, tabs },

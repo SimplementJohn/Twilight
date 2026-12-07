@@ -109,6 +109,14 @@
       note.classList.toggle("off", !!match);
       note.textContent = match && match !== host ? `Désactivé via ${match}` : match ? "Désactivé sur ce site" : "Actif sur ce site";
       $("site-row").classList.remove("unsupported");
+      if (!match && settings.enabled && tab) {
+        // The page may have its own dark theme: the engine then stays off, say so.
+        const check = () =>
+          chrome.tabs.sendMessage(tab.id, { type: "twilight-status" }, { frameId: 0 }).then((r) => {
+            if (r && r.nativeDark && $("note").textContent === "Actif sur ce site") $("note").textContent = "Site déjà sombre : thème non appliqué";
+          }, () => {});
+        setTimeout(check, 300); // after a toggle, let the page re-check first
+      }
     } else {
       $("host").textContent = "Page non supportée";
       site.checked = false;
@@ -130,7 +138,7 @@
       btn.append(svg(X_ICON));
       btn.addEventListener("click", () => {
         li.classList.add("leaving");
-        setTimeout(() => S.removeExcluded(entry), 200);
+        setTimeout(() => S.removeExcluded(entry).catch(syncFail), 200);
       });
       li.append(name, btn);
       list.append(li);
@@ -328,8 +336,13 @@
     }
   }
 
-  $("global").addEventListener("change", (e) => S.setEnabled(e.target.checked));
-  $("site").addEventListener("change", (e) => S.setSiteActive(host, e.target.checked));
+  $("global").addEventListener("change", (e) => S.setEnabled(e.target.checked).catch(syncFail));
+  // A failed sync write (quota) must not leave the switch lying: say so and re-render the stored state.
+  const syncFail = () => {
+    toast("Enregistrement impossible (quota de synchronisation)", "#e5484d");
+    S.getSettings().then(renderDark).catch(() => {});
+  };
+  $("site").addEventListener("change", (e) => S.setSiteActive(host, e.target.checked).catch(syncFail));
   $("excluded-toggle").addEventListener("click", () => toggleFold("excluded"));
 
   // Firefox MV3: host permissions may need an explicit grant.
@@ -825,6 +838,7 @@
   function stale(name, on) {
     const panel = $(`panel-${name}`);
     panel.classList.toggle("stale", on);
+    if (!on) panel.querySelector(".stale-msg")?.remove();
     if (on && !panel.querySelector(".stale-msg")) {
       const p = document.createElement("div");
       p.className = "stale-msg";
@@ -834,6 +848,13 @@
     return on;
   }
   const bad = (st) => !st || typeof st !== "object" || !("enabled" in st);
+  // Several loads of the same panel can overlap (tab switch + toggle): keep only the newest answer.
+  const seqs = {};
+  async function askLatest(name, msg) {
+    const n = (seqs[name] = (seqs[name] || 0) + 1);
+    const st = await ask(msg);
+    return n === seqs[name] ? { st } : null;
+  }
 
   function setOn(name, p, on) {
     $(`${p}-global`).checked = on;
@@ -897,7 +918,9 @@
 
   let abHost = null;
   async function loadAds() {
-    const st = await ask({ type: "ab-state" });
+    const r = await askLatest("ads", { type: "ab-state" });
+    if (!r) return;
+    const st = r.st;
     if (stale("ads", bad(st))) return;
     abHost = st.host;
     setOn("ads", "ab", st.enabled);
@@ -973,7 +996,9 @@
   ];
 
   async function loadTrackers() {
-    const st = await ask({ type: "tr-state" });
+    const r = await askLatest("trackers", { type: "tr-state" });
+    if (!r) return;
+    const st = r.st;
     if (stale("trackers", bad(st))) return;
     setOn("trackers", "tr", st.enabled);
     const c = st.counts || {};
@@ -1065,7 +1090,9 @@
   let ckHost = null;
 
   async function loadCookies() {
-    const st = await ask({ type: "ck-state" });
+    const r = await askLatest("cookies", { type: "ck-state" });
+    if (!r) return;
+    const st = r.st;
     if (stale("cookies", bad(st))) return;
     ckHost = st.host;
     setOn("cookies", "ck", st.enabled);
@@ -1097,7 +1124,9 @@
 
   let lcHost = null;
   async function loadLinks() {
-    const st = await ask({ type: "lc-state" });
+    const r = await askLatest("links", { type: "lc-state" });
+    if (!r) return;
+    const st = r.st;
     if (stale("links", bad(st))) return;
     lcHost = st.host;
     setOn("links", "lc", st.enabled);

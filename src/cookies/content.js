@@ -91,6 +91,11 @@
   ];
   const ESSENTIAL = /necessaire|essentiel|obligatoire|strictement|indispensable|required|necessary|essential|strictly|notwendig/;
   const COOKIE_TEXT = /cookie|traceur|consentement|consent|donnees personnelles|vie privee|confidentialite|privacy|personal data|rgpd|gdpr|datenschutz/;
+  // Generic (no site rule) detection needs a cookie/consent word: "privacy" alone also covers
+  // checkout bars, chat widgets and terms-of-service dialogs.
+  const COOKIE_STRONG = /cookie|traceur|tracker|consentement|consent|rgpd|gdpr|datenschutz/;
+  // Accept words strong enough to hide a generic block ("ok", "continue" are everywhere).
+  const ACCEPT_STRONG = /\b(accept\w*|j'accepte|autoris\w*|allow( all)?|agree|consent|consentir|je consens|akzeptieren|zustimmen|aceptar|accett\w*|tout accepter)\b/;
 
   const norm = (s) =>
     (s || "")
@@ -237,8 +242,9 @@
       if (el === body || el === document.documentElement) continue;
       const txt = el.textContent || "";
       if (txt.length < 20 || txt.length > 8000) continue;
-      if (!COOKIE_TEXT.test(norm(txt.slice(0, 3000)))) continue;
-      const named = /cookie|consent|gdpr|rgpd|cmp|privacy/i.test((el.id || "") + " " + (el.className && el.className.baseVal === undefined ? el.className : ""));
+      if (!COOKIE_STRONG.test(norm(txt.slice(0, 3000)))) continue;
+      // No "cmp": every Adobe AEM component is "cmp-*".
+      const named = /cookie|consent|gdpr|rgpd/i.test((el.id || "") + " " + (el.className && el.className.baseVal === undefined ? el.className : ""));
       if (!named && !positioned(el)) continue;
       if (!visible(el) && !shown(el)) continue;
       out.push(el);
@@ -463,7 +469,7 @@
     if (!genericHere) return;
     for (const el of genericBanners()) {
       // Only something that looks like a real consent banner: overlay + an accept button.
-      if (!positioned(el) || !findText(el, isAccept)) continue;
+      if (!positioned(el) || !findText(el, (t) => isAccept(t) && ACCEPT_STRONG.test(t))) continue;
       hideEl(el);
       done = true;
       report(GENERIC.name, "hidden");

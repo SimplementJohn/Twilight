@@ -129,6 +129,64 @@
     return C.mapValue(value, role);
   }
 
+  /** Rewrites the fallback colors of var() in a value: "var(--a, #fff) url(x)" -> "var(--a, <dark>) url(x)".
+   *  Returns null when nothing changed. Nested fallbacks (var(--a, var(--b, #fff))) included. */
+  function mapFallbacks(value, role, exprs) {
+    let changed = false;
+    let nest = 0; // only top-level var() expressions are reported in exprs
+    const walk = (s) => {
+      let out = "";
+      let i = 0;
+      for (;;) {
+        const at = s.indexOf("var(", i);
+        if (at < 0) return out + s.slice(i);
+        // find the matching ")" and the first top-level comma
+        let depth = 0, comma = -1, end = -1;
+        for (let k = at + 3; k < s.length; k++) {
+          const ch = s[k];
+          if (ch === "(") depth++;
+          else if (ch === ")") {
+            depth--;
+            if (depth === 0) { end = k; break; }
+          } else if (ch === "," && depth === 1 && comma < 0) comma = k;
+        }
+        if (end < 0) return out + s.slice(i); // unbalanced: leave as is
+        out += s.slice(i, at);
+        if (comma < 0) out += s.slice(at, end + 1);
+        else {
+          const fb = s.slice(comma + 1, end);
+          nest++;
+          let nf = fb.includes("var(") ? walk(fb) : C.mapValue(fb.trim(), role);
+          nest--;
+          if (nf && nf !== fb.trim()) changed = true;
+          else nf = fb;
+          const expr = s.slice(at, comma + 1) + nf + ")";
+          if (exprs && !nest && nf !== fb) exprs.push({ name: s.slice(at + 4, comma).trim(), expr });
+          out += expr;
+        }
+        i = end + 1;
+      }
+    };
+    const res = walk(value);
+    return changed ? res : null;
+  }
+
+  /** Index of the ")" closing the "(" at index open. */
+  function matchParen(s, open) {
+    let d = 0;
+    for (let k = open; k < s.length; k++) {
+      if (s[k] === "(") d++;
+      else if (s[k] === ")" && --d === 0) return k;
+    }
+    return -1;
+  }
+  /** A variable never defined in the page, or defined as a color (through var() chains). */
+  function varIsColor(name) {
+    if (!vars.has(name)) return true;
+    const v = resolveVar(vars.get(name));
+    return !!v && !!C.parseColor(v.trim());
+  }
+
   /** Declarations block ("prop:value;") holding only the rewritten color properties. */
   function processStyle(style) {
     let out = "";
@@ -145,7 +203,22 @@
         if (sh && !(shorthands || (shorthands = new Set())).has(sh)) {
           shorthands.add(sh);
           const sv = style.getPropertyValue(sh) || (sh === "border" ? style.getPropertyValue("border-color") : "");
-          if (sv && sv.includes("var(")) noteUsage(sv, sh === "background" ? "bg" : "border");
+          if (sv && sv.includes("var(")) {
+            const role = sh === "background" ? "bg" : "border";
+            noteUsage(sv, role);
+            // `background: var(--x, #fff)`: the variable's definition is rewritten where it is
+            // declared; the fallback color (used when --x is undefined here) is rewritten now.
+            const exprs = [];
+            mapFallbacks(sv, role, exprs);
+            const e = exprs[0];
+            // background: only "background: var(...)" alone (else the var may hold an image);
+            // and the variable, if defined anywhere, must be a color, or *-color would be invalid.
+            if (e && (sh !== "background" || /^var\(/.test(sv.trim()) && matchParen(sv.trim(), 3) === sv.trim().length - 1) && varIsColor(e.name)) {
+              const longhand = sh === "background" ? "background-color" : sh + "-color";
+              const pri = style.getPropertyPriority(sh) || style.getPropertyPriority(p) ? " !important" : "";
+              out += `${longhand}:${e.expr}${pri};`;
+            }
+          }
         }
       }
       const nv = mapDecl(p, v);
@@ -323,9 +396,9 @@
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   function processInlineTree(root) {
-    if (root.nodeType !== 1) return;
+    if (root.nodeType !== 1 && root.nodeType !== 11) return; // element or shadow root
     const list = [...root.querySelectorAll(INLINE_SELECTOR)];
-    if (root.matches(INLINE_SELECTOR)) list.unshift(root);
+    if (root.nodeType === 1 && root.matches(INLINE_SELECTOR)) list.unshift(root);
     precomputed = new Map();
     for (const el of list) {
       if (el.namespaceURI === SVG_NS && (el.hasAttribute("fill") || el.hasAttribute("stroke"))) {
@@ -351,9 +424,11 @@
     inlineState.delete(el);
   }
 
-  function restoreAllInline() {
-    const list = document.querySelectorAll("[style]");
-    for (let i = 0; i < list.length; i++) restoreInline(list[i]);
+  function restoreAllInline(extraRoots) {
+    for (const root of [document, ...(extraRoots || [])]) {
+      const list = root.querySelectorAll("[style]");
+      for (let i = 0; i < list.length; i++) restoreInline(list[i]);
+    }
   }
 
   g.TwilightRewriter = {

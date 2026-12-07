@@ -80,7 +80,7 @@
 
   async function probeHls(tabId, item) {
     try {
-      const info = await withReferer(tabId, () => g.TwilightHLS.probe(item.url));
+      const info = await withReferer(tabId, () => g.TwilightHLS.probe(item.url), item.url);
       item.drm = !!info.drm;
       item.variants = info.variants.map((v) => ({ resolution: v.resolution, height: v.height, bandwidth: v.bandwidth }));
       if (info.variants.length > 1 || info.variants[0].url !== item.url) {
@@ -206,9 +206,12 @@
   function domainsFor(url) {
     try {
       const h = new URL(url).hostname;
-      const parts = h.split(".");
       const out = [h];
-      if (parts.length > 2 && !/^\d+$/.test(parts[parts.length - 1])) out.push(parts.slice(-2).join("."));
+      const psl = g.TwilightPSL;
+      if (psl && psl.loaded && !/^[\d.]+$|:/.test(h)) {
+        const b = psl.base(h);
+        if (b && b !== h && b.includes(".")) out.push(b);
+      }
       return out;
     } catch (e) {
       return [];
@@ -236,7 +239,7 @@
         addRules: [
           {
             id,
-            priority: 1,
+            priority: 3000000,
             action: {
               type: "modifyHeaders",
               requestHeaders: [
@@ -261,7 +264,8 @@
   /* ---------- Downloads ---------- */
 
   function filename(title, item, ext, suffix = "") {
-    const base = (title || "video").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 110) || "video";
+    let base = (title || "video").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 110).replace(/^[.\s]+|[.\s]+$/g, "") || "video";
+    if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(base)) base = "_" + base;
     const quality = item.chosenHeight ? ` ${item.chosenHeight}p` : "";
     return `${base}${quality}${suffix}.${ext}`;
   }
@@ -311,17 +315,25 @@
   /* HLS: Chrome needs an offscreen document (no DOM / blob URLs in service workers). */
   const pending = new Map(); // job id -> { onProgress, resolve, reject }
 
-  async function ensureOffscreen() {
-    const has = chrome.runtime.getContexts
-      ? (await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] })).length > 0
-      : false;
-    if (!has) {
-      await chrome.offscreen.createDocument({
-        url: OFFSCREEN,
-        reasons: ["BLOBS"],
-        justification: "Assemble HLS video segments into an MP4 file for download",
+  let offscreenP = null;
+  function ensureOffscreen() {
+    if (!offscreenP) {
+      offscreenP = (async () => {
+        const has = chrome.runtime.getContexts
+          ? (await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] })).length > 0
+          : false;
+        if (!has) {
+          await chrome.offscreen.createDocument({
+            url: OFFSCREEN,
+            reasons: ["BLOBS"],
+            justification: "Assemble HLS video segments into an MP4 file for download",
+          });
+        }
+      })().finally(() => {
+        offscreenP = null;
       });
     }
+    return offscreenP;
   }
 
   async function downloadHls(tabId, item, variant) {
@@ -498,6 +510,8 @@
           pending.delete(msg.job);
           if (msg.error) p.reject(new Error(msg.error));
           else p.resolve(msg.files);
+        } else if (Array.isArray(msg.files)) {
+          for (const f of msg.files) chrome.runtime.sendMessage({ target: "offscreen", type: "tv-revoke", url: f.url }).catch(() => {});
         }
         break;
       }

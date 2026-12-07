@@ -55,6 +55,114 @@ html{background-color:#191919 !important;color-scheme:dark !important}
   const remoteCss = new Map(); // url -> css | null (pending)
   const pendingEls = new Set();
 
+  /* ---------- Shadow DOM ----------
+   * Web components keep their CSS inside their shadow root, out of reach of the document
+   * sheet. Each known root gets its own rewritten <style data-twilight="shadow">, and is
+   * observed like the document. Closed roots are reached through the content-script API. */
+  const shadows = new Map(); // ShadowRoot -> { style, css, sheets[] }
+  const domApi = typeof chrome !== "undefined" && chrome.dom && chrome.dom.openOrClosedShadowRoot;
+  function shadowOf(el) {
+    if (el.shadowRoot) return el.shadowRoot;
+    if (!el.localName.includes("-")) return null; // closed roots: custom elements only (cheap)
+    try {
+      if (domApi) return chrome.dom.openOrClosedShadowRoot(el) || null;
+      if ("openOrClosedShadowRoot" in el) return el.openOrClosedShadowRoot || null; // Firefox
+    } catch (e) {}
+    return null;
+  }
+  /** Finds shadow roots under root (an element, document or shadow root), nested ones included. */
+  function findShadows(root) {
+    const found = [];
+    const seen = new Set();
+    // Known roots are walked too: a component inside them may have attached its own root since.
+    const walk = (r) => {
+      const all = r.querySelectorAll("*");
+      for (let i = 0; i < all.length; i++) {
+        const sr = shadowOf(all[i]);
+        if (!sr || seen.has(sr)) continue;
+        seen.add(sr);
+        if (!shadows.has(sr)) found.push(sr);
+        walk(sr);
+      }
+    };
+    if (root.nodeType === 1) {
+      const sr = shadowOf(root);
+      if (sr && !seen.has(sr)) {
+        seen.add(sr);
+        if (!shadows.has(sr)) found.push(sr);
+        walk(sr);
+      }
+    }
+    walk(root);
+    for (const sr of found) addShadow(sr);
+    return found.length;
+  }
+  function addShadow(sr) {
+    if (shadows.has(sr)) return;
+    const style = makeStyle("", "shadow");
+    shadows.set(sr, { style, css: "", sheets: [] });
+    if (observer) {
+      observer.observe(sr, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["style", "bgcolor", "fill", "stroke", "color"],
+      });
+    }
+    R.processInlineTree(sr);
+    sheetsDirty = true;
+    followUp();
+  }
+  /* Components often render and adopt their sheets a moment after attaching the root, which
+   * no mutation reports: look again shortly instead of waiting for the 2 s safety net. */
+  let followTimers = [];
+  function followUp() {
+    if (followTimers.length) return;
+    followTimers = [60, 500].map((ms, i, all) =>
+      setTimeout(() => {
+        if (i === all.length - 1) followTimers = [];
+        if (!running) return;
+        findShadows(document);
+        rebuildShadows();
+      }, ms)
+    );
+  }
+  function rebuildShadows() {
+    for (const [sr, s] of shadows) {
+      if (!sr.host || !sr.host.isConnected) {
+        s.style.remove();
+        shadows.delete(sr);
+        continue;
+      }
+      const sheets = [...sr.styleSheets];
+      if (sr.adoptedStyleSheets) sheets.push(...sr.adoptedStyleSheets);
+      const parts = [];
+      for (const sheet of sheets) {
+        if (sheet.disabled || isOwn(sheet)) continue;
+        const css = sheetCss(sheet);
+        if (css) parts.push(css);
+      }
+      const css = parts.join("\n");
+      if (css !== s.css) {
+        s.css = css;
+        s.style.textContent = css;
+      }
+      if (css && sr.lastElementChild !== s.style) sr.appendChild(s.style);
+      else if (!css && s.style.isConnected) s.style.remove();
+      syncAdopted(sr, s, css);
+    }
+  }
+  function dropShadows() {
+    const roots = [...shadows.keys()];
+    for (const [sr, s] of shadows) {
+      s.style.remove();
+      s.style.textContent = "";
+      unadopt(sr, s);
+    }
+    shadows.clear();
+    return roots;
+  }
+
   function makeStyle(css, kind) {
     const el = document.createElement("style");
     el.setAttribute("data-twilight", kind);
@@ -64,10 +172,50 @@ html{background-color:#191919 !important;color-scheme:dark !important}
 
   /* ---------- Stylesheets ---------- */
 
+  const ownSheets = new WeakSet(); // our constructed sheets (no ownerNode)
   function isOwn(sheet) {
+    if (ownSheets.has(sheet)) return true;
     const n = sheet.ownerNode;
     return n && n.nodeType === 1 && n.hasAttribute("data-twilight");
   }
+
+  /* adoptedStyleSheets come after every <style>/<link> of their root in the cascade, so an
+   * override <style> loses against them. When a root adopts sheets, our CSS is also adopted,
+   * last. holder keeps our sheet per root. */
+  function syncAdopted(root, holder, css) {
+    let list;
+    try {
+      list = root.adoptedStyleSheets;
+    } catch (e) {
+      return;
+    }
+    if (!list) return;
+    const pageHas = list.some((s) => !ownSheets.has(s));
+    if (!pageHas || !css) {
+      if (holder.adopted && list.includes(holder.adopted)) root.adoptedStyleSheets = list.filter((s) => s !== holder.adopted);
+      return;
+    }
+    try {
+      if (!holder.adopted) {
+        holder.adopted = new CSSStyleSheet();
+        ownSheets.add(holder.adopted);
+      }
+      if (holder.adoptedCss !== css) {
+        holder.adopted.replaceSync(css);
+        holder.adoptedCss = css;
+      }
+      if (list[list.length - 1] !== holder.adopted) root.adoptedStyleSheets = [...list.filter((s) => s !== holder.adopted), holder.adopted];
+    } catch (e) {
+      /* Firefox Xray / foreign-document sheet: the <style> override stays */
+    }
+  }
+  function unadopt(root, holder) {
+    try {
+      if (holder.adopted && root.adoptedStyleSheets.includes(holder.adopted)) root.adoptedStyleSheets = root.adoptedStyleSheets.filter((s) => s !== holder.adopted);
+    } catch (e) {}
+    holder.adoptedCss = null;
+  }
+  const docAdopt = {};
 
   function fetchRemote(url, depth = 0) {
     if (remoteCss.has(url) || depth > 2) return;
@@ -183,6 +331,8 @@ html{background-color:#191919 !important;color-scheme:dark !important}
     const sameList = active.length === lastSheets.length && active.every((sh, i) => sh === lastSheets[i]);
     if (!sheetsChanged && sameList && remoteCount === lastRemoteCount && lastCss) {
       keepLast();
+      syncAdopted(document, docAdopt, lastCss);
+      rebuildShadows();
       return;
     }
     lastSheets = active;
@@ -194,6 +344,8 @@ html{background-color:#191919 !important;color-scheme:dark !important}
       mainStyle.textContent = css;
     }
     keepLast();
+    syncAdopted(document, docAdopt, lastCss);
+    rebuildShadows();
   }
 
   /** Our override sheet must stay the last element of <html> to win on source order. */
@@ -230,10 +382,14 @@ html{background-color:#191919 !important;color-scheme:dark !important}
       if (el.isConnected) R.processInline(el);
     }
     attrEls.clear();
+    let newShadows = 0;
     for (const el of pendingEls) {
-      if (el.isConnected) R.processInlineTree(el);
+      if (!el.isConnected) continue;
+      R.processInlineTree(el);
+      newShadows += findShadows(el);
     }
     pendingEls.clear();
+    if (newShadows) rebuildShadows();
   }
 
   const isStyleNode = (n) => n.localName === "style" || (n.localName === "link" && /stylesheet/i.test(n.rel || ""));
@@ -248,6 +404,7 @@ html{background-color:#191919 !important;color-scheme:dark !important}
         continue;
       }
       if (t.nodeType === 1 && t.hasAttribute && t.hasAttribute("data-twilight")) continue; // our nodes
+      if (t.nodeType === 11 && !m.addedNodes.length && !m.removedNodes.length) continue;
       if (t.localName === "style") {
         sheetsDirty = true; // CSS-in-JS rewrote a <style>
         continue;
@@ -258,7 +415,7 @@ html{background-color:#191919 !important;color-scheme:dark !important}
         pendingEls.add(n);
       }
       for (const n of m.removedNodes) {
-        if (n.nodeType === 1 && isStyleNode(n)) sheetsDirty = true;
+        if (n.nodeType === 1 && !n.hasAttribute("data-twilight") && isStyleNode(n)) sheetsDirty = true;
       }
     }
     schedule();
@@ -273,8 +430,10 @@ html{background-color:#191919 !important;color-scheme:dark !important}
 
   function siteIsDark() {
     // Read the page's own colors: switch off our sheets and undo our inline rewrites on <html>/<body>.
-    const own = [prePaint, baseStyle, mainStyle].filter(Boolean);
+    const own = [prePaint, baseStyle, mainStyle, ...[...shadows.values()].map((s) => s.style)].filter(Boolean);
     own.forEach((s) => s.sheet && (s.sheet.disabled = true));
+    const adopted = [docAdopt, ...shadows.values()].map((h) => h.adopted).filter(Boolean);
+    adopted.forEach((s) => (s.disabled = true));
     const roots = [document.documentElement, document.body].filter(Boolean);
     roots.forEach((el) => R.restoreInline(el));
     let result = false;
@@ -291,6 +450,7 @@ html{background-color:#191919 !important;color-scheme:dark !important}
       result = (C.luminance(c) < 0.15 && !!text && C.luminance(text) > 0.35) || samplesDark(pick);
     } finally {
       own.forEach((s) => s.sheet && (s.sheet.disabled = false));
+      adopted.forEach((s) => (s.disabled = false));
       if (!result) roots.forEach((el) => R.processInline(el));
     }
     return result;
@@ -500,6 +660,10 @@ html{background-color:#191919 !important;color-scheme:dark !important}
 
   if (window === window.top) {
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      if (msg && msg.type === "twilight-status") {
+        sendResponse({ running, nativeDark });
+        return false;
+      }
       if (!msg || msg.type !== "twilight-diagnose") return false;
       try {
         sendResponse(diagnose());
@@ -530,7 +694,11 @@ html{background-color:#191919 !important;color-scheme:dark !important}
     });
     document.addEventListener("load", onLoadCapture, true);
     // Safety net for changes no mutation reports (insertRule, adoptedStyleSheets): cheap when nothing changed.
-    interval = setInterval(() => document.visibilityState === "visible" && rebuildSheets(), 2000);
+    interval = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (findShadows(document)) sheetsDirty = true;
+      rebuildSheets();
+    }, 2000);
 
     pendingEls.add(root);
     schedule();
@@ -552,6 +720,8 @@ html{background-color:#191919 !important;color-scheme:dark !important}
     clearTimeout(timer);
     timer = null;
     clearInterval(interval);
+    followTimers.forEach(clearTimeout);
+    followTimers = [];
     if (observer) observer.disconnect();
     observer = null;
     document.removeEventListener("load", onLoadCapture, true);
@@ -564,7 +734,8 @@ html{background-color:#191919 !important;color-scheme:dark !important}
     if (mainStyle) mainStyle.textContent = "";
     lastCss = "";
     sheetCache = new WeakMap();
-    R.restoreAllInline();
+    unadopt(document, docAdopt);
+    R.restoreAllInline(dropShadows());
   }
 
   function apply(settings) {
@@ -581,6 +752,9 @@ html{background-color:#191919 !important;color-scheme:dark !important}
     .catch(() => prePaint.remove());
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "sync" && (changes.enabled || changes.excluded)) S.getSettings().then(apply);
+    if (area !== "sync" || !(changes.enabled || changes.excluded)) return;
+    // Turned back on by the user: judge "already dark" again (the page may have changed theme since).
+    if (!running) nativeDark = false;
+    S.getSettings().then(apply).catch(() => {});
   });
 })();

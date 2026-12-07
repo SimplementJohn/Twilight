@@ -20,6 +20,7 @@
   const KEY = "adblock";
   const CUSTOM = "adblockCustom";
   const TABS = "abTabs";
+  const INJ = "abInjected"; // storage.session: CSS inserted per tab/frame, so it can be removed after a worker restart
   const DYN_ID = 100;
   const DYN_PRIORITY = 1000000;
   const LISTS = [
@@ -65,8 +66,9 @@
     return cached;
   }
   async function saveSettings(next) {
-    cached = normalize(next);
-    await chrome.storage.sync.set({ [KEY]: cached });
+    const n = normalize(next);
+    await chrome.storage.sync.set({ [KEY]: n });
+    cached = n;
   }
 
   /* ======================================================================
@@ -130,8 +132,18 @@
     if (!loaded) {
       loaded = (async () => {
         try {
-          const saved = (await chrome.storage.session.get(TABS))[TABS] || {};
+          const got = await chrome.storage.session.get([TABS, INJ]);
+          const saved = got[TABS] || {};
           for (const [id, t] of Object.entries(saved)) if (!tabs.has(+id)) tabs.set(+id, t);
+          for (const [id, frames] of Object.entries(got[INJ] || {})) {
+            let t = injected.get(+id);
+            if (!t) injected.set(+id, (t = new Map()));
+            for (const [fid, list] of Object.entries(frames || {})) {
+              if (!Array.isArray(list)) continue;
+              const cur = t.get(+fid) || [];
+              t.set(+fid, list.filter((it) => it && typeof it.css === "string").concat(cur));
+            }
+          }
         } catch (e) {}
       })();
     }
@@ -146,7 +158,13 @@
       saveTimer = 0;
       const out = {};
       for (const [id, t] of tabs) out[id] = t;
-      chrome.storage.session.set({ [TABS]: out }).catch(() => {});
+      const inj = {};
+      for (const [id, t] of injected) {
+        const frames = {};
+        for (const [fid, list] of t) if (list.length) frames[fid] = list;
+        if (Object.keys(frames).length) inj[id] = frames;
+      }
+      chrome.storage.session.set({ [TABS]: out, [INJ]: inj }).catch(() => {});
     }, 1000);
   }
 
@@ -187,6 +205,10 @@
     const known = tabs.get(tabId);
     const page = (known && known.page) || hostOf(initiator || "");
     if (page && covers(s.disabled, page)) return;
+    // The badge adds pubs + traceurs: a request the tracker rules blocked is counted there, not here.
+    const TT = globalThis.TwilightTrackers;
+    const init = hostOf(initiator || "") || page;
+    if (TT && TT.wouldBlock && TT.wouldBlock(hostOf(reqUrl), init)) return;
     let t = tabs.get(tabId);
     if (!t) tabs.set(tabId, (t = { count: 0, hosts: {}, page: page || "" }));
     t.count++;
@@ -202,9 +224,11 @@
   }
 
   chrome.tabs.onRemoved.addListener((tabId) => {
-    tabs.delete(tabId);
-    injected.delete(tabId);
-    persist();
+    ready().then(() => {
+      tabs.delete(tabId);
+      injected.delete(tabId);
+      persist();
+    });
   });
 
   /* Counting. Chrome reports DNR blocks as net::ERR_BLOCKED_BY_CLIENT. Firefox reports an
@@ -255,6 +279,7 @@
     chrome.webRequest.onBeforeRequest.addListener(
       (d) => {
         if (d.type === "main_frame" && d.tabId >= 0) {
+          if (d.documentLifecycle === "prerender") return;
           ready().then(() => resetTab(d.tabId, hostOf(d.url)));
           return;
         }
@@ -272,7 +297,7 @@
           if (matchHostSet(set, host, initiator)) pending.set(d.requestId, true);
         };
         if (hostSet) check(hostSet);
-        else loadHostSet().then(check);
+        else loadHostSet();
       },
       ALL
     );
@@ -280,7 +305,7 @@
       const err = d.error || "";
       const matched = pending.delete(d.requestId);
       if (d.type === "main_frame" && !/ERR_BLOCKED_BY_CLIENT/.test(err)) return;
-      if (matched || /ERR_BLOCKED_BY_CLIENT|NS_ERROR_ABORT|NS_ERROR_BLOCKED/i.test(err)) {
+      if (IS_FIREFOX ? matched : /ERR_BLOCKED_BY_CLIENT/.test(err)) {
         ready().then(() => record(d.tabId, d.url, d.documentUrl || d.originUrl || d.initiator));
       }
     }, ALL);
@@ -375,10 +400,12 @@
     let f = t.get(target.frameIds[0]);
     if (!f) t.set(target.frameIds[0], (f = []));
     f.push({ css, custom });
+    persist();
     return true;
   }
 
   async function removeInjected(tabId, onlyCustom) {
+    await ready();
     const t = injected.get(tabId);
     if (!t) return;
     for (const [frameId, list] of t) {
@@ -390,6 +417,7 @@
         list.splice(list.indexOf(it), 1);
       }
     }
+    persist();
   }
 
   async function getCustom(host) {
@@ -519,6 +547,7 @@
   /** Settings changed: drop injected CSS everywhere and let content scripts ask again. */
   async function refreshAllTabs() {
     frameInfoCache.clear();
+    await ready();
     for (const tabId of [...injected.keys()]) await removeInjected(tabId, false);
     const all = await chrome.tabs.query({});
     for (const t of all) chrome.tabs.sendMessage(t.id, { type: "ab-refresh" }).catch(() => {});

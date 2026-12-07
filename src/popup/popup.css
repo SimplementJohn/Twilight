@@ -172,8 +172,11 @@ body:not(.dark-on) .mode-icon .moon { opacity: 0; transform: rotate(-90deg) scal
 .hero-text { display: flex; flex-direction: column; flex: 1; min-width: 0; position: relative; }
 .subtitle { color: var(--muted); font-size: 12px; }
 
-.dark-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; min-height: 0; transition: opacity .3s; }
-body:not(.dark-on) .dark-body { opacity: .38; pointer-events: none; }
+.dark-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; flex: 1; min-height: 0; overflow: hidden; }
+.dark-body > .site-row, .dark-body > #excluded { transition: opacity .3s; }
+body:not(.dark-on) .dark-body > .site-row, body:not(.dark-on) .dark-body > #excluded { opacity: .38; pointer-events: none; }
+/* Firefox permission card takes room: shorten the excluded list so the panel never overflows */
+.dark-body:has(#perm-card:not([hidden])) #list { max-height: 48px; }
 
 .site-row {
   position: relative;
@@ -544,10 +547,10 @@ body.loading *, body.loading *::before, body.loading *::after { transition: none
 .subtitle .num { color: var(--text); font-size: 15px; font-weight: 650; margin-right: 2px; }
 .tool-body { display: flex; flex-direction: column; gap: 7px; margin-top: 7px; flex: 1; min-height: 0; transition: opacity .3s; }
 .panel.tool.off .tool-body { opacity: .38; pointer-events: none; }
-.grow { flex: 1; min-height: 0; overflow: hidden; }
+.grow { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips .chip-ghost { padding: 4px 10px; font-size: 11.5px; }
-.mini-list { list-style: none; margin: 4px 0 0; padding: 0; }
+.mini-list { list-style: none; margin: 4px 0 0; padding: 0 2px 0 0; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .mini-list li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 2px; font-size: 12px; border-top: 1px solid var(--border); }
 .mini-list li:first-child { border-top: 0; }
 .mini-list li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #cfcfcf; }

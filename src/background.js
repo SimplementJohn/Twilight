@@ -104,7 +104,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
     [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   }
   const host = tab && S.normalizeHost(tab.url || "");
-  if (host) await S.toggleSite(host);
+  if (host) await S.toggleSite(host).catch((e) => console.warn("Twilight: toggle-site", e));
 });
 
 /* ---------- Cross-origin stylesheet proxy ---------- */

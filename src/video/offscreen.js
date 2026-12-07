@@ -4,6 +4,8 @@ chrome.runtime.onMessage.addListener((msg) => {
 
   if (msg.type === "tv-hls") {
     let last = 0;
+    // Keep the service worker awake on slow streams (it sleeps after ~30 s without events).
+    const beat = setInterval(() => chrome.runtime.sendMessage({ type: "tv-progress", job: msg.job, p: last }).catch(() => {}), 20000);
     TwilightHLS.download(msg.url, {
       variant: msg.variant || 0,
       onProgress: (p) => {
@@ -18,7 +20,8 @@ chrome.runtime.onMessage.addListener((msg) => {
       })
       .catch((e) => {
         chrome.runtime.sendMessage({ type: "tv-hls-done", job: msg.job, error: String((e && e.message) || e) }).catch(() => {});
-      });
+      })
+      .finally(() => clearInterval(beat));
   } else if (msg.type === "tv-revoke") {
     URL.revokeObjectURL(msg.url);
   }

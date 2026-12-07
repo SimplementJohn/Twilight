@@ -107,6 +107,7 @@
 
   /* Probes start automatically on video pages and embeds: at most 2 extractions at once. */
   const MAX_PROBES = 2;
+  const PROBE_TIMEOUT = 90000;
   let probing = 0;
   const probeQueue = [];
   function probe(id, url, cb) {
@@ -118,12 +119,23 @@
       const [id, url, cb] = probeQueue.shift();
       probing++;
       let done = false;
+      const finish = () => {
+        done = true;
+        clearTimeout(timer);
+        probing--;
+        setTimeout(pumpProbes, 0);
+      };
+      // A hung yt-dlp must not hold a slot forever (the queue would stop for good).
+      const timer = setTimeout(() => {
+        if (done) return;
+        finish();
+        jobs.delete(id);
+        fire("cancel", { id });
+        cb({ type: "error", error: "Délai d'analyse dépassé" });
+      }, PROBE_TIMEOUT);
       call("probe", { id, url }, (m) => {
-        if (!done && FINAL.has(m.type)) {
-          done = true;
-          probing--;
-          setTimeout(pumpProbes, 0);
-        }
+        if (done) return;
+        if (FINAL.has(m.type)) finish();
         cb(m);
       });
     }

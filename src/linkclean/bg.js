@@ -95,13 +95,20 @@
   const pending = new Map(); // tabId -> { orig, removed[] } between onBeforeNavigate and onCommitted
   let tabsState = null; // tabId -> { url, orig, removed[], at }
 
-  async function loadTabs() {
-    if (tabsState) return tabsState;
-    tabsState = {};
-    try {
-      tabsState = (await chrome.storage.session.get("lcTabs")).lcTabs || {};
-    } catch (e) {}
-    return tabsState;
+  // One shared load: a second caller during the await must get the same object, not a throwaway {}.
+  let tabsLoad = null;
+  function loadTabs() {
+    if (!tabsLoad) {
+      tabsLoad = (async () => {
+        let saved = {};
+        try {
+          saved = (await chrome.storage.session.get("lcTabs")).lcTabs || {};
+        } catch (e) {}
+        tabsState = saved;
+        return tabsState;
+      })();
+    }
+    return tabsLoad;
   }
 
   function saveTabs() {

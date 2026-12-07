@@ -42,7 +42,9 @@ Palette :
 - Variables CSS prises en charge : `--bg: #fff`, `--x: 255, 255, 255`, `--background: 0 0% 100%` (Tailwind / shadcn).
 - Feuilles cross-origin récupérées par le service worker.
 - Contenu dynamique (SPA, CSS-in-JS) suivi en direct.
-- Sites déjà sombres détectés et laissés tels quels.
+- **Web Components** recolorés : shadow DOM ouvert, fermé ou imbriqué, et `adoptedStyleSheets`.
+- Couleurs de repli des variables (`background: var(--x, #fff)`) recolorées.
+- Sites déjà sombres détectés et laissés tels quels (le popup affiche « Site déjà sombre »). Réactiver le site relance la détection.
 - Pas de flash blanc au chargement.
 
 **Dans le popup**
@@ -172,7 +174,7 @@ node scripts/build-trackers.mjs
 
 ## Limites connues
 
-- Shadow DOM des Web Components non recoloré.
+- Firefox : shadow DOM avec `adoptedStyleSheets` recoloré seulement en partie (l'API ne permet pas d'y ajouter une feuille depuis l'extension).
 - Les pages internes (`chrome://`, store, `about:`) ne peuvent pas être modifiées par une extension : rien n'y est appliqué.
 - La pipette écran utilise la loupe native du navigateur.
 - Sur certaines configurations, le navigateur ferme le popup quand la pipette s'ouvre : relancer depuis le raccourci.
