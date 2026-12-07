@@ -1058,6 +1058,14 @@
     $("tr-c-allow").textContent = c.allowed || 0;
     siteRow("tr", st.host, st.siteEnabled, null, st.paused);
     $("tr-learned").textContent = `Appris : ${st.learned || 0}`;
+    $("tr-referrer").checked = st.referrer !== false;
+    const ws = st.webrtcStatus || "unsupported";
+    $("tr-webrtc-row").hidden = ws === "unsupported";
+    $("tr-webrtc").checked = ws === "on";
+    $("tr-webrtc").disabled = ws === "other";
+    $("tr-webrtc-label").textContent = ws === "other"
+      ? "WebRTC géré par une autre extension"
+      : "Masquer l'IP locale (WebRTC)";
 
     const ul = $("tr-list");
     ul.textContent = "";
@@ -1105,6 +1113,8 @@
   }
 
   $("tr-global").addEventListener("change", (e) => ask({ type: "tr-set", enabled: e.target.checked }).then(loadTrackers));
+  $("tr-referrer").addEventListener("change", (e) => ask({ type: "tr-set", referrer: e.target.checked }).then(loadTrackers));
+  $("tr-webrtc").addEventListener("change", (e) => ask({ type: "tr-set", webrtc: e.target.checked }).then(loadTrackers));
   $("tr-site").addEventListener("change", (e) =>
     ask({ type: "tr-site", host: $("tr-host").textContent, enabled: e.target.checked }).then(loadTrackers)
   );

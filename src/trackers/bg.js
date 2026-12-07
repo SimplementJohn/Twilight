@@ -8,7 +8,9 @@
  *
  * Storage: chrome.storage.local "trackers"
  *   {enabled, snitch{base:[sites]}, actions{domain:"block"|"cookieblock"}, learned[base],
- *    user{domain:action}, disabled[host], seedVersion}
+ *    user{domain:action}, disabled[host], seedVersion, referrer, webrtc}
+ *   referrer: also strip Referer towards cookieblocked domains; webrtc: chrome.privacy
+ *   webRTCIPHandlingPolicy = default_public_interface_only (browser-wide, not per site).
  *   Only base domains / hostnames are stored, never URLs. Writes debounced (2 s).
  * Per-tab view: chrome.storage.session "trTabs" (survives the service worker sleeping).
  *
@@ -46,7 +48,8 @@
   let seedCache = null;
 
   function blank() {
-    return { enabled: true, snitch: {}, actions: {}, learned: [], user: {}, disabled: [], seedVersion: "" };
+    return { enabled: true, snitch: {}, actions: {}, learned: [], user: {}, disabled: [], seedVersion: "",
+      webrtc: false, referrer: true };
   }
 
   const url = (p) => chrome.runtime.getURL(p);
@@ -528,9 +531,11 @@
       }
     };
     const BLOCK = { type: "block" };
+    // Tolerated trackers (cookieblock): no cookies, and no Referer when the option is on
+    // (blocked ones send nothing at all). Video downloads set their own Referer at 3e6.
     const STRIP = {
       type: "modifyHeaders",
-      requestHeaders: [{ header: "cookie", operation: "remove" }],
+      requestHeaders: [{ header: "cookie", operation: "remove" }, ...(st.referrer ? [{ header: "referer", operation: "remove" }] : [])],
       responseHeaders: [{ header: "set-cookie", operation: "remove" }],
     };
     const keys = [...groups.keys()].sort();
@@ -598,7 +603,10 @@
       st = Object.assign(blank(), saved);
       for (const k of ["snitch", "actions", "user"]) if (!st[k] || typeof st[k] !== "object") st[k] = {};
       for (const k of ["learned", "disabled"]) if (!Array.isArray(st[k])) st[k] = [];
+      st.webrtc = st.webrtc === true;
+      st.referrer = st.referrer !== false;
     }
+    applyWebrtc();
     try {
       const seed = await getSeed();
       if (String(seed.version) !== st.seedVersion) {
@@ -625,6 +633,39 @@
       scheduleRebuild();
     });
   });
+
+  /* ---------- WebRTC: hide the local IP (browser-wide setting, chrome.privacy) ---------- */
+
+  const webrtcSetting = () =>
+    chrome.privacy && chrome.privacy.network && chrome.privacy.network.webRTCIPHandlingPolicy;
+  const OURS = ["controllable_by_this_extension", "controlled_by_this_extension"];
+
+  /** "on" | "off" | "other" (another extension or a policy controls it) | "unsupported". */
+  async function webrtcStatus() {
+    const s = webrtcSetting();
+    if (!s) return "unsupported";
+    try {
+      const d = await s.get({});
+      if (!OURS.includes(d.levelOfControl)) return "other";
+      return d.levelOfControl === "controlled_by_this_extension" ? "on" : "off";
+    } catch (e) {
+      return "unsupported";
+    }
+  }
+
+  /** default_public_interface_only: WebRTC keeps working (calls), local addresses are not exposed. */
+  async function applyWebrtc() {
+    const s = webrtcSetting();
+    if (!s) return;
+    try {
+      const d = await s.get({});
+      if (!OURS.includes(d.levelOfControl)) return;
+      if (st.webrtc && st.enabled) await s.set({ value: "default_public_interface_only" });
+      else if (d.levelOfControl === "controlled_by_this_extension") await s.clear({});
+    } catch (e) {
+      console.warn("Twilight trackers: WebRTC", e);
+    }
+  }
 
   /* ---------- Popup API ---------- */
 
@@ -677,6 +718,9 @@
       learned: st.learned.length,
       known: Object.keys(st.actions).length,
       seedVersion: st.seedVersion,
+      referrer: st.referrer,
+      webrtc: st.webrtc,
+      webrtcStatus: await webrtcStatus(),
     };
   }
 
@@ -686,9 +730,19 @@
     scheduleRebuild();
   }
 
+  /** tr-set: any of {enabled, webrtc, referrer}. */
+  async function setOptions(msg) {
+    if (typeof msg.enabled === "boolean") st.enabled = msg.enabled;
+    if (typeof msg.referrer === "boolean") st.referrer = msg.referrer;
+    if (typeof msg.webrtc === "boolean") st.webrtc = msg.webrtc;
+    changed();
+    await applyWebrtc();
+  }
+
   function setEnabled(enabled) {
     st.enabled = !!enabled;
     changed();
+    applyWebrtc();
   }
 
   function setDomain(domain, action) {
@@ -722,7 +776,7 @@
         p = state(msg.tabId);
         break;
       case "tr-set":
-        p = ready.then(() => setEnabled(msg.enabled)).then(() => state(msg.tabId));
+        p = ready.then(() => setOptions(msg)).then(() => state(msg.tabId));
         break;
       case "tr-domain":
         p = ready.then(() => setDomain(msg.domain, msg.action)).then(() => state(msg.tabId));

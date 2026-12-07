@@ -33,7 +33,8 @@
     "nativeMessaging",
     "scripting",
     "webNavigation",
-    "contextMenus"
+    "contextMenus",
+    "privacy"
   ],
   "host_permissions": [
     "<all_urls>"

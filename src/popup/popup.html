@@ -155,6 +155,8 @@
         <div class="site"><span class="host" id="tr-host">—</span><span class="note" id="tr-note"></span></div>
         <label class="switch small" title="Actif sur ce site"><input type="checkbox" id="tr-site" disabled><span class="track"><span class="knob"></span></span></label>
       </div>
+        <label class="opt" title="Les traceurs tolérés (cookies bloqués) ne reçoivent plus l'adresse de la page"><span>Pas de Referer aux traceurs tolérés</span><span class="switch small"><input type="checkbox" id="tr-referrer"><span class="track"><span class="knob"></span></span></span></label>
+        <label class="opt" id="tr-webrtc-row" title="WebRTC n'expose plus les adresses IP locales (les appels vidéo continuent de fonctionner). Réglage de tout le navigateur."><span id="tr-webrtc-label">Masquer l'IP locale (WebRTC)</span><span class="switch small"><input type="checkbox" id="tr-webrtc"><span class="track"><span class="knob"></span></span></span></label>
         <ul class="tr-list" id="tr-list"></ul>
         <p class="empty center" id="tr-empty">Aucun domaine tiers vu sur cette page.</p>
         <div class="bar"><span id="tr-learned">Appris : 0</span><button class="link" id="tr-reset">Réinitialiser</button></div>

@@ -74,6 +74,8 @@ problème). Donne ce dossier à Claude : il corrige le moteur ou ajoute un corre
 - Les domaines nécessaires au fonctionnement (CDN, connexion, paiement…) sont seulement **privés de cookies**.
 - Pour chaque domaine vu sur la page : Bloquer / Bloquer les cookies / Autoriser ; recliquer l'état actif d'un choix manuel revient au réglage appris.
 - Base de départ issue de badger-sett (EFF) ; « Réinitialiser » efface l'apprentissage.
+- **Pas de Referer aux traceurs tolérés** (activé par défaut) : les domaines privés de cookies ne reçoivent plus non plus l'adresse de la page. Le navigateur n'envoie déjà que l'origine aux autres sites tiers.
+- **Masquer l'IP locale (WebRTC)** : WebRTC n'expose plus les adresses du réseau local ; les appels vidéo continuent de fonctionner. Réglage de tout le navigateur (permission « confidentialité »), non concerné par la pause par site.
 
 ## 🍪 Refus des cookies
 
